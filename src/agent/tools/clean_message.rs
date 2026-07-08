@@ -13,7 +13,7 @@ pub fn clean_message_from_context_tool() -> Tool {
              reclaim context space. Provide the `message_id` of the tool response message \
              (included at the end of every tool result). \
              The message content will be replaced with a truncation notice — it is NOT deleted, \
-             just shortened to save tokens.",
+             just shortened to save tokens. No extra history is added for this call.",
         )
         .add_required_property(
             "message_id",
@@ -41,8 +41,7 @@ pub fn clean_message_from_context_tool() -> Tool {
 pub fn append_message_id_footer(msg: &mut Message) {
     if let Some(content) = &msg.content {
         let footer = format!(
-            "\n\n---\n**Message ID**: `{}`\n*If this response is not useful, \
-             call `clean_message_from_context` with this message_id to truncate it and save context space.*",
+            "\n\n---\n**Message ID**: `{}`\n*Not useful? Call `clean_message_from_context` with this ID to remove this output from context.*",
             msg.id
         );
         msg.content = Some(format!("{}{}", content, footer));

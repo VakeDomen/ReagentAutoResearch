@@ -174,14 +174,6 @@ async fn competitive_flow_inner(agent: &mut Agent, prompt: String) -> Result<Mes
                         message_id
                     ))
                     .await;
-                agent.history.push(Message::tool(
-                    format!(
-                        "Successfully truncated message `{}`. The content has been replaced \
-                         with a notice that the output was not useful.",
-                        message_id
-                    ),
-                    call.id.clone().unwrap_or_else(|| "clean_message".to_string()),
-                ));
             } else {
                 agent
                     .notify_tool_request(call.clone())
@@ -192,13 +184,13 @@ async fn competitive_flow_inner(agent: &mut Agent, prompt: String) -> Result<Mes
                         message_id
                     ))
                     .await;
-                agent.history.push(Message::tool(
-                    format!(
-                        "Error: No message found with ID `{}`. Check the ID and try again.",
-                        message_id
-                    ),
-                    call.id.clone().unwrap_or_else(|| "clean_message".to_string()),
-                ));
+            }
+
+            // If the assistant message that made this call has no text content
+            // (only tool_calls), remove it from history to avoid clutter —
+            // the LLM will be re-called immediately anyway.
+            if response.message.content.is_none() || response.message.content.as_deref() == Some("") {
+                agent.history.retain(|m| m.id != response.message.id);
             }
             continue;
         }

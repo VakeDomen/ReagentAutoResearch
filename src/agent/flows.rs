@@ -58,9 +58,8 @@ pub async fn build_agent_with_final_answer(
         "{}\n\nIMPORTANT: When you have gathered enough information and are ready to provide the \
          final answer, call the `final_answer` tool with your complete response. Do NOT call \
          `final_answer` until you are fully done.\n\n\
-         IMPORTANT: Every tool result includes a **Message ID** at the end. If a tool's response \
-         is not useful, call `clean_message_from_context` with that message_id to truncate it \
-         and save context space.",
+         IMPORTANT: Every tool result ends with a **Message ID**. If a response is not useful, \
+         call `clean_message_from_context` with that ID to remove it from context and save space.",
         system_prompt
     );
 
@@ -133,14 +132,6 @@ async fn research_flow_inner(agent: &mut Agent, prompt: String) -> Result<Messag
                         message_id
                     ))
                     .await;
-                agent.history.push(Message::tool(
-                    format!(
-                        "Successfully truncated message `{}`. The content has been replaced \
-                         with a notice that the output was not useful.",
-                        message_id
-                    ),
-                    call.id.clone().unwrap_or_else(|| "clean_message".to_string()),
-                ));
             } else {
                 agent
                     .notify_tool_request(call.clone())
@@ -151,13 +142,13 @@ async fn research_flow_inner(agent: &mut Agent, prompt: String) -> Result<Messag
                         message_id
                     ))
                     .await;
-                agent.history.push(Message::tool(
-                    format!(
-                        "Error: No message found with ID `{}`. Check the ID and try again.",
-                        message_id
-                    ),
-                    call.id.clone().unwrap_or_else(|| "clean_message".to_string()),
-                ));
+            }
+
+            // If the assistant message that made this call has no text content
+            // (only tool_calls), remove it from history to avoid clutter —
+            // the LLM will be re-called immediately anyway.
+            if response.message.content.is_none() || response.message.content.as_deref() == Some("") {
+                agent.history.retain(|m| m.id != response.message.id);
             }
             continue;
         }
