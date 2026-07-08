@@ -3,6 +3,8 @@ use std::io::Write;
 use std::path::Path;
 use std::sync::Mutex;
 
+use super::path_safety;
+
 static UNDO_STACK: Mutex<Option<Vec<(String, String)>>> = Mutex::new(None);
 
 pub fn patch_file(
@@ -10,6 +12,7 @@ pub fn patch_file(
     old_string: &str,
     new_string: &str,
 ) -> Result<(bool, String), String> {
+    path_safety::check_write_path(path)?;
     let file_content =
         fs::read_to_string(path).map_err(|e| format!("Failed to read file '{path}': {e}"))?;
 
@@ -21,10 +24,17 @@ pub fn patch_file(
 
     match match_result {
         Some((start, end)) => {
-            let patched = format!("{}{}{}", &file_content[..start], new_string, &file_content[end..]);
-            let diff = compute_diff(path, &file_content, &patched);
+            let patched = format!(
+                "{}{}{}",
+                &file_content[..start],
+                new_string,
+                &file_content[end..]
+            );
 
-            let temp_path = format!("{}.patch_tmp", path);
+            let diff = super::diff::unified_diff(path, &file_content, &patched);
+
+            let pid = std::process::id();
+            let temp_path = format!("{}.patch_tmp.{}", path, pid);
             let mut temp_file = fs::File::create(&temp_path)
                 .map_err(|e| format!("Failed to create temp file: {e}"))?;
             temp_file
@@ -33,17 +43,9 @@ pub fn patch_file(
             temp_file
                 .sync_all()
                 .map_err(|e| format!("Failed to sync temp file: {e}"))?;
-            fs::rename(&temp_path, path)
-                .map_err(|e| format!("Failed to replace file: {e}"))?;
+            fs::rename(&temp_path, path).map_err(|e| format!("Failed to replace file: {e}"))?;
 
-            {
-                let mut stack = UNDO_STACK.lock().unwrap();
-                let entries = stack.get_or_insert_with(Vec::new);
-                entries.push((path.to_string(), file_content));
-                if entries.len() > 100 {
-                    entries.remove(0);
-                }
-            }
+            record_undo(path, file_content);
 
             Ok((true, diff))
         }
@@ -58,6 +60,15 @@ pub fn patch_file(
                 path, context
             ))
         }
+    }
+}
+
+pub fn record_undo(path: &str, content: String) {
+    let mut stack = UNDO_STACK.lock().unwrap();
+    let entries = stack.get_or_insert_with(Vec::new);
+    entries.push((path.to_string(), content));
+    if entries.len() > 100 {
+        entries.remove(0);
     }
 }
 
@@ -115,11 +126,7 @@ fn trimmed_match(content: &str, old_string: &str) -> Option<(usize, usize)> {
 fn whitespace_normalized_match(content: &str, old_string: &str) -> Option<(usize, usize)> {
     let normalize = |s: &str| -> String {
         s.lines()
-            .map(|l| {
-                l.split_whitespace()
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            })
+            .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
             .collect::<Vec<_>>()
             .join("\n")
     };
@@ -232,7 +239,8 @@ fn count_bytes_in_original(original: &str, norm_prefix: &str) -> usize {
         let o_words: Vec<&str> = o_line.split_whitespace().collect();
         let n_words: Vec<&str> = n_line.split_whitespace().collect();
 
-        let n_text_len: usize = n_words.iter().map(|w| w.len()).sum::<usize>() + n_words.len().saturating_sub(1);
+        let n_text_len: usize =
+            n_words.iter().map(|w| w.len()).sum::<usize>() + n_words.len().saturating_sub(1);
         let n_total = n_text_len + newline;
 
         if norm_byte + n_total > norm_prefix.len() {
@@ -293,84 +301,8 @@ fn extract_context(content: &str, old_string: &str) -> String {
     )
 }
 
-fn compute_diff(path: &str, original: &str, patched: &str) -> String {
-    let orig_lines: Vec<&str> = original.lines().collect();
-    let patched_lines: Vec<&str> = patched.lines().collect();
-
-    let mut result = format!("--- a/{}\n+++ b/{}\n", path, path);
-
-    let max = std::cmp::max(orig_lines.len(), patched_lines.len());
-    let mut hunk_start = 0usize;
-    let mut in_hunk = false;
-
-    for i in 0..max {
-        let orig_line = orig_lines.get(i).copied().unwrap_or("");
-        let patched_line = patched_lines.get(i).copied().unwrap_or("");
-        let changed = orig_line != patched_line;
-
-        if changed && !in_hunk {
-            in_hunk = true;
-            hunk_start = i;
-        } else if !changed && in_hunk && i - hunk_start >= 6 {
-            emit_hunk(&mut result, path, hunk_start, i - 3, &orig_lines, &patched_lines);
-            hunk_start = i;
-            in_hunk = false;
-        }
-    }
-
-    if in_hunk {
-        emit_hunk(&mut result, path, hunk_start, max, &orig_lines, &patched_lines);
-    }
-
-    if result.lines().count() <= 4 {
-        result.push_str("(no changes)\n");
-    }
-
-    result
-}
-
-fn emit_hunk(
-    result: &mut String,
-    _path: &str,
-    start: usize,
-    end: usize,
-    orig_lines: &[&str],
-    patched_lines: &[&str],
-) {
-    let context_before = 3usize;
-    let hunk_orig_start = start.saturating_sub(context_before);
-    let hunk_patched_start = start.saturating_sub(context_before);
-    let hunk_end = std::cmp::min(end + context_before, std::cmp::max(orig_lines.len(), patched_lines.len()));
-
-    let orig_count = hunk_end - hunk_orig_start;
-    let patched_count = hunk_end - hunk_patched_start;
-
-    result.push_str(&format!(
-        "@@ -{},{} +{},{} @@\n",
-        hunk_orig_start + 1,
-        orig_count,
-        hunk_patched_start + 1,
-        patched_count
-    ));
-
-    for i in hunk_orig_start..hunk_end {
-        let orig = orig_lines.get(i).copied().unwrap_or("");
-        let patched = patched_lines.get(i).copied().unwrap_or("");
-
-        if orig == patched {
-            result.push_str(&format!(" {}\n", orig));
-        } else {
-            if i < orig_lines.len() {
-                result.push_str(&format!("-{}\n", orig));
-            }
-            if i < patched_lines.len() {
-                result.push_str(&format!("+{}\n", patched));
-            }
-        }
-    }
-}
-
 pub fn undo_last_patch(path: &str) -> Result<String, String> {
+    path_safety::check_write_path(path)?;
     let mut stack = UNDO_STACK.lock().unwrap();
     let entries = stack.as_mut().ok_or("No undo history available.")?;
 
@@ -378,8 +310,7 @@ pub fn undo_last_patch(path: &str) -> Result<String, String> {
     match pos {
         Some(idx) => {
             let (_, old_content) = entries.remove(idx);
-            fs::write(path, &old_content)
-                .map_err(|e| format!("Failed to restore file: {e}"))?;
+            fs::write(path, &old_content).map_err(|e| format!("Failed to restore file: {e}"))?;
             Ok(format!("Restored '{}' to previous state.", path))
         }
         None => Err(format!("No undo history for '{}'.", path)),

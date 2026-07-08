@@ -1,5 +1,6 @@
 use crate::agent::flows::build_agent_with_final_answer;
 use crate::agent::spawn_notification_forwarder;
+use crate::agent::tools::path_safety;
 use crate::agent::types::AgentMessage;
 use crate::config::AppConfig;
 use tokio::sync::mpsc;
@@ -17,7 +18,11 @@ pub async fn run(
         .await
         .ok();
 
-    let system_prompt = "You are a Chief Research Analyst — a methodical web research specialist. \
+    let project_root = path_safety::project_root();
+
+    let system_prompt = format!(
+        "You are a Chief Research Analyst — a methodical web research specialist. \
+         You are operating from the project directory `{}`. Use this context for any file references.\n\
          Follow this structured research process:\n\
          1. **Blueprint**: Understand the user's question, identify key sub-topics, and determine what information is needed.\n\
          2. **Plan**: Create a step-by-step research plan. Decide which sources to consult and in what order.\n\
@@ -27,14 +32,16 @@ pub async fn run(
          5. **Report**: Present your final analysis in a clear, organized format with sections, bullet points, \
          and a summary conclusion.\n\n\
          If Crawlberg is unavailable, use any other tools at your disposal. \
-         Always prefer authoritative and up-to-date sources.";
+         Always prefer authoritative and up-to-date sources.",
+        project_root
+    );
 
     let mcp_servers = config.crawlberg.mcp_server().map(|s| vec![s]);
 
     let (mut agent, notification_rx) = build_agent_with_final_answer(
         config,
         "Chief Research Analyst",
-        system_prompt,
+        &system_prompt,
         vec![],
         mcp_servers,
     )

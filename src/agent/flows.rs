@@ -22,11 +22,9 @@ pub fn final_answer_tool() -> Tool {
         )
         .executor_fn(|args: serde_json::Value| {
             Box::pin(async move {
-                let response = args["response"]
-                    .as_str()
-                    .ok_or_else(|| {
-                        ToolExecutionError::ExecutionFailed("missing 'response' argument".into())
-                    })?;
+                let response = args["response"].as_str().ok_or_else(|| {
+                    ToolExecutionError::ExecutionFailed("missing 'response' argument".into())
+                })?;
                 Ok(response.to_string())
             })
         })

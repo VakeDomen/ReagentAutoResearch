@@ -33,7 +33,7 @@ pub fn grep_search(
         cmd.arg("--type").arg("filter");
     }
 
-    cmd.arg(pattern).arg(path);
+    cmd.arg("--").arg(pattern).arg(path);
 
     let output = cmd.output().map_err(|e| format!("Failed to run rg: {e}"))?;
 

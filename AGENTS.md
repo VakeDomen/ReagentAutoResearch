@@ -179,6 +179,7 @@ reagent-auto-research/
     │       ├── grep_search.rs         # Tool: searches file contents (context, output_mode)
     │       ├── file_reader.rs         # Tool: reads file contents (offset, limit, line numbers)
     │       ├── patch.rs              # Tool: search-and-replace edit with 4-strategy fuzzy matching + undo stack
+    │       ├── path_safety.rs        # Write-path sandbox: prevents editing files outside project root
     │       ├── write.rs              # Tool: full file overwrite (atomic via temp + rename)
     │       ├── git_querier.rs         # Tool: queries git history
     │       └── wrappers.rs           # ToolBuilder wrappers for all tools
@@ -345,4 +346,5 @@ theme = "default"
 | Agent stuck in loop | `max_iterations` hard cap per mode |
 | Large output overwhelms TUI | Cap output buffer at 10000 lines, truncate oldest |
 | No API key for OpenAI | Config screen marks field required; Ollama fallback needs no key |
+| Agent edits files outside project | `path_safety::check_write_path` rejects paths not under `CARGO_MANIFEST_DIR`; bash tool CWD locked to project root |
 | `reagent-rs` API changes | Pin exact git commit in `Cargo.toml` |

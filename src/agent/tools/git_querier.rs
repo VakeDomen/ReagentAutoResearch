@@ -23,6 +23,14 @@ pub fn git_log(path: &str, max_count: u32) -> Result<String, String> {
 
 #[allow(dead_code)]
 pub fn git_diff(path: &str, args: &[&str]) -> Result<String, String> {
+    for arg in args {
+        if arg.starts_with("--output") {
+            return Err(format!(
+                "Rejected unsafe git diff argument: '{arg}'. Use of --output is not allowed."
+            ));
+        }
+    }
+
     let output = Command::new("git")
         .arg("-C")
         .arg(path)

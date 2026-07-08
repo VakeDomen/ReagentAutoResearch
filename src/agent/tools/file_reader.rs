@@ -1,6 +1,10 @@
 use std::fs;
 
-pub fn read_file(path: &str, offset: Option<usize>, limit: Option<usize>) -> Result<String, String> {
+pub fn read_file(
+    path: &str,
+    offset: Option<usize>,
+    limit: Option<usize>,
+) -> Result<String, String> {
     let content =
         fs::read_to_string(path).map_err(|e| format!("Failed to read file '{path}': {e}"))?;
 

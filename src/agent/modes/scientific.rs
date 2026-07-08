@@ -1,6 +1,7 @@
 use crate::agent::flows::build_agent_with_final_answer;
 use crate::agent::spawn_notification_forwarder;
 use crate::agent::tools::arxiv_tool;
+use crate::agent::tools::path_safety;
 use crate::agent::types::AgentMessage;
 use crate::config::AppConfig;
 use tokio::sync::mpsc;
@@ -18,7 +19,11 @@ pub async fn run(
         .await
         .ok();
 
-    let system_prompt = "You are a Scientific Literature Analyst — a systematic research mining specialist. \
+    let project_root = path_safety::project_root();
+
+    let system_prompt = format!(
+        "You are a Scientific Literature Analyst — a systematic research mining specialist. \
+         You are operating from the project directory `{}`. Use this context for any file references.\n\
          Follow this structured pipeline:\n\
          1. **Search**: Use the `search_arxiv` tool to find relevant papers. Try multiple query variations \
          (broader/narrower terms, synonyms) to ensure comprehensive coverage.\n\
@@ -29,14 +34,16 @@ pub async fn run(
          4. **Synthesize**: Produce a comparative analysis that identifies: trends across papers, \
          conflicting findings, gaps in the literature, and promising future directions.\n\n\
          Always cite papers by title and authors. Present findings in a structured report with \
-         sections: Executive Summary, Paper-by-Paper Analysis, Comparative Synthesis, and Recommendations.";
+         sections: Executive Summary, Paper-by-Paper Analysis, Comparative Synthesis, and Recommendations.",
+        project_root
+    );
 
     let mcp_servers = config.crawlberg.mcp_server().map(|s| vec![s]);
 
     let (mut agent, notification_rx) = build_agent_with_final_answer(
         config,
         "Scientific Literature Analyst",
-        system_prompt,
+        &system_prompt,
         vec![arxiv_tool()],
         mcp_servers,
     )

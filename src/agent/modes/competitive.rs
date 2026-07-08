@@ -1,13 +1,12 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use reagent_rs::{
-    Agent, AgentError, InvocationBuilder, Message, NotificationHandler,
-};
+use reagent_rs::{Agent, AgentError, InvocationBuilder, Message, NotificationHandler};
 use serde::{Deserialize, Serialize};
 
 use crate::agent::flows::final_answer_tool;
 use crate::agent::spawn_notification_forwarder;
+use crate::agent::tools::path_safety;
 use crate::agent::types::AgentMessage;
 use crate::config::AppConfig;
 use tokio::sync::mpsc;
@@ -46,7 +45,14 @@ pub async fn run(
         .await
         .ok();
 
-    let system_prompt = "You are a Competitive Intelligence Analyst — a structured comparison specialist. \
+    let project_root = path_safety::project_root();
+    let project_note = format!(
+        "You are operating from the project directory `{}`. Use this context for any file references.\n",
+        project_root
+    );
+
+    let system_prompt = format!(
+        "{}You are a Competitive Intelligence Analyst — a structured comparison specialist. \
          Your methodology:\n\
          1. **Scope**: Identify the key competitors, products, or solutions to compare. Clarify the \
          comparison dimensions (e.g., features, pricing, performance, market share, user satisfaction).\n\
@@ -61,8 +67,10 @@ pub async fn run(
          - Strategic recommendations based on the comparison\n\
          5. **Conclude**: Provide a clear winner or recommendation for different use cases/scenarios.\n\n\
          You MUST output your final answer as a JSON object matching the ComparisonTable schema: \
-         {\"competitors\": [...], \"dimensions\": [...], \"ratings\": [[{\"score\": \"...\", \"notes\": \"...\"}]], \"summary\": \"...\"}. \
-         Call the final_answer tool with this JSON as the response.";
+         {{\"competitors\": [...], \"dimensions\": [...], \"ratings\": [[{{\"score\": \"...\", \"notes\": \"...\"}}]], \"summary\": \"...\"}}. \
+         Call the final_answer tool with this JSON as the response.",
+        project_note
+    );
 
     let mcp_servers = config.crawlberg.mcp_server().map(|s| vec![s]);
 
@@ -147,25 +155,24 @@ async fn competitive_flow_inner(agent: &mut Agent, prompt: String) -> Result<Mes
                         agent.notify_tool_success(answer.clone()).await;
 
                         // Try to parse as ComparisonTable for validation
-                        let display_answer = if let Ok(table) =
-                            serde_json::from_str::<ComparisonTable>(&answer)
-                        {
-                            format!(
-                                "# Competitive Analysis: Comparison Table\n\n\
+                        let display_answer =
+                            if let Ok(table) = serde_json::from_str::<ComparisonTable>(&answer) {
+                                format!(
+                                    "# Competitive Analysis: Comparison Table\n\n\
                                  **Competitors**: {}\n\
                                  **Dimensions**: {}\n\n\
                                  ## Ratings\n\
                                  {}\n\n\
                                  ## Summary\n\
                                  {}",
-                                table.competitors.join(", "),
-                                table.dimensions.join(", "),
-                                format_ratings_table(&table),
-                                table.summary,
-                            )
-                        } else {
-                            answer.clone()
-                        };
+                                    table.competitors.join(", "),
+                                    table.dimensions.join(", "),
+                                    format_ratings_table(&table),
+                                    table.summary,
+                                )
+                            } else {
+                                answer.clone()
+                            };
 
                         agent.history.push(Message::user(format!(
                             "The final_answer tool was called. The research is complete. Final answer:\n\n{}",
@@ -220,7 +227,12 @@ fn format_ratings_table(table: &ComparisonTable) -> String {
     // Separator
     output.push_str(&format!(
         "| --- | {}",
-        table.dimensions.iter().map(|_| " --- ").collect::<Vec<_>>().join("|")
+        table
+            .dimensions
+            .iter()
+            .map(|_| " --- ")
+            .collect::<Vec<_>>()
+            .join("|")
     ));
     output.push('\n');
     // Data rows

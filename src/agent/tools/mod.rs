@@ -1,8 +1,10 @@
 pub mod arxiv_search;
+pub mod diff;
 pub mod file_reader;
 pub mod git_querier;
 pub mod grep_search;
 pub mod patch;
-pub mod write;
+pub mod path_safety;
 pub mod wrappers;
+pub mod write;
 pub use wrappers::*;

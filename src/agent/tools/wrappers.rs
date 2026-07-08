@@ -12,7 +12,7 @@ use super::write;
 pub fn grep_tool() -> Tool {
     ToolBuilder::new()
         .function_name("grep_search")
-        .function_description("Search file contents using ripgrep. Returns matching lines with filenames and line numbers. Use output_mode='files' to list matching files only, output_mode='count' for match counts, output_mode='content' (default) for full results.")
+        .function_description("Search file contents using ripgrep. Returns matching lines with filenames and line numbers. Use output_mode='files' to list matching files only, output_mode='count' for match counts, output_mode='content' (default) for full results. The project root is the working directory.")
         .add_required_property("pattern", "string", "The regex pattern to search for")
         .add_required_property("path", "string", "The directory or file path to search in")
         .add_property("include", "string", "Optional file extension filter (e.g. \"rs\" for Rust files)")
@@ -29,7 +29,7 @@ pub fn grep_tool() -> Tool {
                 let include = args["include"].as_str();
                 let context = args["context"].as_u64().map(|n| n as usize);
                 let output_mode = args["output_mode"].as_str();
-                grep_search(pattern, path, include, context, output_mode)
+                grep_search::grep_search(pattern, path, include, context, output_mode)
                     .map_err(|e| ToolExecutionError::ExecutionFailed(e.into()))
             })
         })
@@ -40,7 +40,7 @@ pub fn grep_tool() -> Tool {
 pub fn file_reader_tool() -> Tool {
     ToolBuilder::new()
         .function_name("read_file")
-        .function_description("Read the contents of a file with line numbers. Lines are 1-indexed. Use offset and limit for pagination.")
+        .function_description("Read the contents of a file with line numbers. Lines are 1-indexed. Use offset and limit for pagination. The project root is the working directory — use absolute paths or paths relative to the project root.")
         .add_required_property("path", "string", "The absolute path to the file to read")
         .add_property("offset", "integer", "Starting line number (1-indexed, default: 1)")
         .add_property("limit", "integer", "Maximum number of lines to return (default: 500)")
@@ -51,7 +51,7 @@ pub fn file_reader_tool() -> Tool {
                 })?;
                 let offset = args["offset"].as_u64().map(|n| n as usize);
                 let limit = args["limit"].as_u64().map(|n| n as usize);
-                file_reader(path, offset, limit)
+                file_reader::read_file(path, offset, limit)
                     .map_err(|e| ToolExecutionError::ExecutionFailed(e.into()))
             })
         })
@@ -59,25 +59,11 @@ pub fn file_reader_tool() -> Tool {
         .unwrap()
 }
 
-fn grep_search(
-    pattern: &str,
-    path: &str,
-    include: Option<&str>,
-    context: Option<usize>,
-    output_mode: Option<&str>,
-) -> Result<String, String> {
-    grep_search::grep_search(pattern, path, include, context, output_mode)
-}
-
-fn file_reader(path: &str, offset: Option<usize>, limit: Option<usize>) -> Result<String, String> {
-    file_reader::read_file(path, offset, limit)
-}
-
 pub fn git_log_tool() -> Tool {
     ToolBuilder::new()
         .function_name("git_log")
         .function_description(
-            "Show the git commit log for a repository, with graph and decorations.",
+            "Show the git commit log for a repository, with graph and decorations. The project root is the working directory.",
         )
         .add_required_property("path", "string", "The path to the git repository")
         .add_property(
@@ -102,7 +88,7 @@ pub fn git_log_tool() -> Tool {
 pub fn git_diff_tool() -> Tool {
     ToolBuilder::new()
         .function_name("git_diff")
-        .function_description("Show changes between commits, branches, or the working tree using git diff.")
+        .function_description("Show changes between commits, branches, or the working tree using git diff. The project root is the working directory.")
         .add_required_property("path", "string", "The path to the git repository")
         .add_property("args", "string", "Additional git diff arguments as a space-separated string (e.g. \"HEAD~1 HEAD\" or \"--cached\")")
         .executor_fn(|args: serde_json::Value| {
@@ -153,7 +139,8 @@ pub fn patch_tool() -> Tool {
              find `old_string` in the file and replace it with `new_string`. \
              Include 1-2 surrounding lines of context for uniqueness. \
              Fuzzy matching handles whitespace and indentation differences. \
-             Returns a unified diff of the change. Undo is available via the undo_patch tool.",
+             Returns a unified diff of the change. Undo is available via the undo_patch tool. \
+             NOTE: Can only edit files inside the project directory.",
         )
         .add_required_property("path", "string", "The absolute path to the file to edit")
         .add_required_property(
@@ -196,18 +183,20 @@ pub fn write_file_tool() -> Tool {
         .function_description(
             "Write content to a file, creating it or overwriting it entirely. \
              Use this for creating new files or for large changes (>30% of file). \
-             For small edits, prefer the `patch` tool.",
+             For small edits, prefer the `patch` tool. \
+             Returns a unified diff of the written change. \
+             NOTE: Can only write files inside the project directory.",
         )
         .add_required_property("path", "string", "The absolute path to the file to write")
         .add_required_property("content", "string", "The complete file content to write")
         .executor_fn(|args: serde_json::Value| {
             Box::pin(async move {
-                let path = args["path"]
-                    .as_str()
-                    .ok_or_else(|| ToolExecutionError::ExecutionFailed("missing 'path' argument".into()))?;
-                let content = args["content"]
-                    .as_str()
-                    .ok_or_else(|| ToolExecutionError::ExecutionFailed("missing 'content' argument".into()))?;
+                let path = args["path"].as_str().ok_or_else(|| {
+                    ToolExecutionError::ExecutionFailed("missing 'path' argument".into())
+                })?;
+                let content = args["content"].as_str().ok_or_else(|| {
+                    ToolExecutionError::ExecutionFailed("missing 'content' argument".into())
+                })?;
                 write::write_file(path, content)
                     .map_err(|e| ToolExecutionError::ExecutionFailed(e.into()))
             })
@@ -222,14 +211,15 @@ pub fn undo_patch_tool() -> Tool {
         .function_description(
             "Undo the most recent patch applied to a specific file. \
              Each file has an undo stack of up to 100 previous versions. \
-             Call with a path to restore that file's previous state.",
+             Call with a path to restore that file's previous state. \
+             NOTE: Can only undo files inside the project directory.",
         )
         .add_required_property("path", "string", "The absolute path to the file to restore")
         .executor_fn(|args: serde_json::Value| {
             Box::pin(async move {
-                let path = args["path"]
-                    .as_str()
-                    .ok_or_else(|| ToolExecutionError::ExecutionFailed("missing 'path' argument".into()))?;
+                let path = args["path"].as_str().ok_or_else(|| {
+                    ToolExecutionError::ExecutionFailed("missing 'path' argument".into())
+                })?;
                 patch::undo_last_patch(path)
                     .map_err(|e| ToolExecutionError::ExecutionFailed(e.into()))
             })

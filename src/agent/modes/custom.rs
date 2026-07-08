@@ -1,5 +1,6 @@
 use crate::agent::flows::build_agent_with_final_answer;
 use crate::agent::spawn_notification_forwarder;
+use crate::agent::tools::path_safety;
 use crate::agent::types::AgentMessage;
 use crate::config::AppConfig;
 use tokio::sync::mpsc;
@@ -18,10 +19,16 @@ pub async fn run(
         .await
         .ok();
 
-    let system_prompt = system_prompt.unwrap_or("You are a helpful AI assistant.");
+    let project_root = path_safety::project_root();
+
+    let user_prompt = system_prompt.unwrap_or("You are a helpful AI assistant.");
+    let system_prompt = format!(
+        "{}\n\nYou are operating from the project directory `{}`. Use this context for any file references.",
+        user_prompt, project_root
+    );
 
     let (mut agent, notification_rx) =
-        build_agent_with_final_answer(config, "Custom Agent", system_prompt, vec![], None).await?;
+        build_agent_with_final_answer(config, "Custom Agent", &system_prompt, vec![], None).await?;
 
     spawn_notification_forwarder(notification_rx, message_tx.clone());
 
