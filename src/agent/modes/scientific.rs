@@ -1,4 +1,6 @@
-use crate::agent::{build_agent, spawn_notification_forwarder};
+use crate::agent::flows::build_agent_with_final_answer;
+use crate::agent::spawn_notification_forwarder;
+use crate::agent::tools::arxiv_tool;
 use crate::agent::types::AgentMessage;
 use crate::config::AppConfig;
 use tokio::sync::mpsc;
@@ -17,17 +19,18 @@ pub async fn run(
         .ok();
 
     let system_prompt =
-        "You are a scientific literature analyst. Search arXiv for papers, fetch them via web scraping, analyze each paper, and synthesize findings into a comparative report.";
+        "You are a scientific literature analyst. Search arXiv for papers using the search_arxiv tool, \
+         fetch papers via web scraping if available, analyze each paper, and synthesize findings into a \
+         comparative report. When you have the complete analysis, call the `final_answer` tool.";
 
     let mcp_servers = config.crawlberg.mcp_server().map(|s| vec![s]);
 
-    let (mut agent, notification_rx) = build_agent(
+    let (mut agent, notification_rx) = build_agent_with_final_answer(
         config,
         "Scientific Literature Analyst",
         system_prompt,
-        None,
+        vec![arxiv_tool()],
         mcp_servers,
-        true,
     )
     .await?;
 

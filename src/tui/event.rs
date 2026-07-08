@@ -44,9 +44,9 @@ impl From<KeyEvent> for Key {
             KeyCode::Insert => Key::Insert,
             KeyCode::F(n) => Key::F(n),
             KeyCode::Char(c) => {
-                if ke.modifiers == KeyModifiers::CONTROL {
+                if ke.modifiers.contains(KeyModifiers::CONTROL) && !ke.modifiers.contains(KeyModifiers::ALT) {
                     Key::Ctrl(c)
-                } else if ke.modifiers == KeyModifiers::ALT {
+                } else if ke.modifiers.contains(KeyModifiers::ALT) && !ke.modifiers.contains(KeyModifiers::CONTROL) {
                     Key::Alt(c)
                 } else {
                     Key::Char(c)

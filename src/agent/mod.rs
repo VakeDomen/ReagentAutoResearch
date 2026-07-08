@@ -1,9 +1,11 @@
+pub mod flows;
 pub mod modes;
 pub mod tools;
 pub mod types;
 
 use std::sync::Arc;
 use reagent_rs::{Agent, AgentBuilder, McpServerType, Notification, Provider, Tool};
+use reagent_rs::flows::FlowFuture;
 
 use crate::config::AppConfig;
 use types::{AgentCommand, AgentMessage, ResearchMode};
@@ -34,7 +36,7 @@ impl AgentRunner {
     async fn run_background(
         config: AppConfig,
         mut command_rx: mpsc::Receiver<AgentCommand>,
-        current_task: Arc<tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>>,
+    current_task: Arc<tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>>,
     ) {
         while let Some(cmd) = command_rx.recv().await {
             match cmd {
@@ -124,6 +126,7 @@ impl AgentRunner {
     }
 }
 
+#[allow(dead_code)]
 pub async fn build_agent(
     config: &AppConfig,
     name: &str,
@@ -131,7 +134,37 @@ pub async fn build_agent(
     tools: Option<Vec<Tool>>,
     mcp_servers: Option<Vec<McpServerType>>,
     stream: bool,
-) -> Result<(Agent, mpsc::Receiver<Notification>), Box<dyn std::error::Error + Send>> {
+) -> Result<(Agent, mpsc::Receiver<Notification>, Option<String>), Box<dyn std::error::Error + Send>> {
+    build_agent_inner(config, name, system_prompt, tools, mcp_servers, stream, None::<fn(&mut Agent, String) -> FlowFuture>).await
+}
+
+pub async fn build_agent_with_flow<F>(
+    config: &AppConfig,
+    name: &str,
+    system_prompt: &str,
+    tools: Option<Vec<Tool>>,
+    mcp_servers: Option<Vec<McpServerType>>,
+    stream: bool,
+    custom_flow: F,
+) -> Result<(Agent, mpsc::Receiver<Notification>, Option<String>), Box<dyn std::error::Error + Send>>
+where
+    F: for<'a> Fn(&'a mut Agent, String) -> FlowFuture<'a> + Send + Sync + 'static,
+{
+    build_agent_inner(config, name, system_prompt, tools, mcp_servers, stream, Some(custom_flow)).await
+}
+
+async fn build_agent_inner<F>(
+    config: &AppConfig,
+    name: &str,
+    system_prompt: &str,
+    tools: Option<Vec<Tool>>,
+    mcp_servers: Option<Vec<McpServerType>>,
+    stream: bool,
+    custom_flow: Option<F>,
+) -> Result<(Agent, mpsc::Receiver<Notification>, Option<String>), Box<dyn std::error::Error + Send>>
+where
+    F: for<'a> Fn(&'a mut Agent, String) -> FlowFuture<'a> + Send + Sync + 'static,
+{
     let provider = if config.llm.provider == "ollama" {
         Provider::Ollama
     } else {
@@ -140,7 +173,7 @@ pub async fn build_agent(
 
     let mut builder = AgentBuilder::default()
         .set_name(name)
-        .set_provider(provider)
+        .set_provider(provider.clone())
         .set_base_url(&config.llm.base_url)
         .set_model(&config.llm.model)
         .set_system_prompt(system_prompt)
@@ -149,26 +182,58 @@ pub async fn build_agent(
         .set_num_predict(config.llm.sampling.max_tokens as i32)
         .set_num_ctx(config.llm.sampling.num_ctx)
         .set_stream(stream);
-
     if !config.llm.api_key.is_empty() {
         builder = builder.set_api_key(&config.llm.api_key);
     }
-
-    if let Some(tools) = tools {
+    if let Some(tools) = &tools {
         for tool in tools {
-            builder = builder.add_tool(tool);
+            builder = builder.add_tool(tool.clone());
         }
     }
+    if let Some(flow_fn) = custom_flow {
+        builder = builder.set_flow(flow_fn);
+    }
 
-    if let Some(servers) = mcp_servers {
+    if let Some(servers) = &mcp_servers {
         for server in servers {
-            builder = builder.add_mcp_server(server);
+            builder = builder.add_mcp_server(server.clone());
         }
     }
 
-    let (agent, notification_rx) = builder.build_with_notification().await
-        .map_err(|e| Box::new(e) as Box<dyn std::error::Error + Send>)?;
-    Ok((agent, notification_rx))
+    let build_result = builder.build_with_notification().await;
+    match build_result {
+        Ok(result) => Ok((result.0, result.1, None)),
+        Err(e) => {
+            if mcp_servers.is_some() {
+                let warning = format!("Crawlberg web scraping unavailable: {e}. Proceeding with local tools only.");
+                tracing::warn!("{warning}");
+                let mut fallback_builder = AgentBuilder::default()
+                    .set_name(name)
+                    .set_provider(provider)
+                    .set_base_url(&config.llm.base_url)
+                    .set_model(&config.llm.model)
+                    .set_system_prompt(system_prompt)
+                    .set_temperature(config.llm.sampling.temperature as f32)
+                    .set_top_p(config.llm.sampling.top_p as f32)
+                    .set_num_predict(config.llm.sampling.max_tokens as i32)
+                    .set_num_ctx(config.llm.sampling.num_ctx)
+                    .set_stream(stream);
+                if !config.llm.api_key.is_empty() {
+                    fallback_builder = fallback_builder.set_api_key(&config.llm.api_key);
+                }
+                if let Some(tools) = &tools {
+                    for tool in tools {
+                        fallback_builder = fallback_builder.add_tool(tool.clone());
+                    }
+                }
+                let (agent, notification_rx) = fallback_builder.build_with_notification().await
+                    .map_err(|e2| Box::new(e2) as Box<dyn std::error::Error + Send>)?;
+                Ok((agent, notification_rx, Some(warning)))
+            } else {
+                Err(Box::new(e) as Box<dyn std::error::Error + Send>)
+            }
+        }
+    }
 }
 
 pub fn spawn_notification_forwarder(
@@ -176,6 +241,9 @@ pub fn spawn_notification_forwarder(
     message_tx: mpsc::Sender<AgentMessage>,
 ) {
     tokio::spawn(async move {
+        let mut last_tool_name: String = String::new();
+        let mut step_counter: usize = 0;
+
         while let Some(notification) = notification_rx.recv().await {
             let msg = match notification.content {
                 reagent_rs::NotificationContent::Done(_success, _response) => {
@@ -186,32 +254,35 @@ pub fn spawn_notification_forwarder(
                     AgentMessage::OutputChunk { text }
                 }
                 reagent_rs::NotificationContent::ToolCallRequest(tc) => {
+                    let name = tc.function.name;
+                    last_tool_name = name.clone();
                     AgentMessage::ToolCalled {
-                        tool_name: tc.function.name,
+                        tool_name: name,
                         args: tc.function.arguments,
                     }
                 }
                 reagent_rs::NotificationContent::ToolCallSuccessResult(result) => {
                     AgentMessage::ToolResult {
-                        tool_name: String::new(),
+                        tool_name: last_tool_name.clone(),
                         result,
                     }
                 }
                 reagent_rs::NotificationContent::ToolCallErrorResult(err) => {
                     AgentMessage::ToolResult {
-                        tool_name: String::new(),
+                        tool_name: last_tool_name.clone(),
                         result: format!("Error: {err}"),
                     }
                 }
                 reagent_rs::NotificationContent::PromptRequest(_) => {
+                    step_counter += 1;
                     AgentMessage::StepStarted {
-                        step_number: 0,
+                        step_number: step_counter,
                         description: "Processing prompt...".to_string(),
                     }
                 }
                 reagent_rs::NotificationContent::PromptSuccessResult(_) => {
                     AgentMessage::StepCompleted {
-                        step_number: 0,
+                        step_number: step_counter,
                         result_summary: "Prompt processed".to_string(),
                     }
                 }

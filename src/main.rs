@@ -66,6 +66,7 @@ async fn main() -> Result<()> {
     let mut config_screen: Option<ConfigScreen> = None;
     let mut research_session: Option<ResearchSessionScreen> = None;
     let mut agent_runner: Option<agent::AgentRunner> = None;
+    let mut agent_message_tx: Option<mpsc::Sender<crate::agent::types::AgentMessage>> = None;
 
     let result = run_app(
         &mut terminal,
@@ -75,6 +76,7 @@ async fn main() -> Result<()> {
         &mut config_screen,
         &mut research_session,
         &mut agent_runner,
+        &mut agent_message_tx,
     )
     .await;
 
@@ -102,6 +104,7 @@ async fn run_app(
     config_screen: &mut Option<ConfigScreen>,
     research_session: &mut Option<ResearchSessionScreen>,
     agent_runner: &mut Option<agent::AgentRunner>,
+    agent_message_tx: &mut Option<mpsc::Sender<crate::agent::types::AgentMessage>>,
 ) -> Result<()> {
     loop {
         // Drain agent messages from the session's receiver (non-blocking)
@@ -142,7 +145,7 @@ async fn run_app(
                 Event::Key(key) => {
                     match app.screen {
                         Screen::SelectMode => handle_mode_select_key(
-                            key, app, mode_select, config_screen, research_session, agent_runner,
+                            key, app, mode_select, config_screen, research_session, agent_runner, agent_message_tx,
                         ),
                         Screen::ConfigScreen => {
                             handle_config_key(key, app, config_screen.as_mut().unwrap());
@@ -153,6 +156,7 @@ async fn run_app(
                                 app,
                                 research_session.as_mut().unwrap(),
                                 agent_runner.as_mut().unwrap(),
+                                agent_message_tx,
                             )
                             .await;
                         }
@@ -182,6 +186,7 @@ fn handle_mode_select_key(
     config_screen: &mut Option<ConfigScreen>,
     research_session: &mut Option<ResearchSessionScreen>,
     agent_runner: &mut Option<agent::AgentRunner>,
+    agent_message_tx: &mut Option<mpsc::Sender<crate::agent::types::AgentMessage>>,
 ) {
     match key {
         Key::Up | Key::Char('k') => mode_select.previous(),
@@ -191,16 +196,17 @@ fn handle_mode_select_key(
             app.selected_mode = Some(mode.clone());
             app.screen = Screen::ResearchSession;
 
-            let (agent_message_tx, agent_message_rx) = mpsc::channel(256);
+            let (tx, rx) = mpsc::channel(256);
 
             let mut session = ResearchSessionScreen::new(mode.clone());
-            session.agent_rx = Some(agent_message_rx);
-            session.agent_tx = Some(agent_message_tx);
+            session.agent_rx = Some(rx);
             *research_session = Some(session);
+            *agent_message_tx = Some(tx);
 
             *agent_runner = Some(agent::AgentRunner::new(app.config.clone()));
         }
         Key::F(1) => {
+            app.previous_screen = app.screen.clone();
             app.screen = Screen::ConfigScreen;
             *config_screen = Some(ConfigScreen::new(app.config.clone()));
         }
@@ -215,6 +221,8 @@ fn handle_config_key(key: Key, app: &mut App, cs: &mut ConfigScreen) {
     match key {
         Key::Up => cs.previous(),
         Key::Down => cs.next(),
+        Key::Left => cs.cursor_left(),
+        Key::Right => cs.cursor_right(),
         Key::Enter => cs.toggle_edit(),
         Key::Char(c) => cs.insert_char(c),
         Key::Backspace => cs.delete_char(),
@@ -223,7 +231,7 @@ fn handle_config_key(key: Key, app: &mut App, cs: &mut ConfigScreen) {
             app.config = cs.config.clone();
         }
         Key::Esc => {
-            app.screen = Screen::SelectMode;
+            app.screen = app.previous_screen.clone();
         }
         _ => {}
     }
@@ -234,6 +242,7 @@ async fn handle_research_key(
     app: &mut App,
     rs: &mut ResearchSessionScreen,
     runner: &mut agent::AgentRunner,
+    agent_message_tx: &mut Option<mpsc::Sender<crate::agent::types::AgentMessage>>,
 ) {
     match key {
         Key::Up => rs.scroll_up(),
@@ -244,12 +253,11 @@ async fn handle_research_key(
         Key::Backspace => rs.delete_char(),
         Key::Enter => {
             if !rs.is_running {
-                let prompt = rs.get_prompt();
-                if !prompt.is_empty() {
+                if let Some(prompt) = rs.get_prompt() {
                     rs.is_running = true;
                     rs.status_text = "Running...".to_string();
                     let mode = app.selected_mode.clone().unwrap_or(ResearchMode::General);
-                    let message_tx = rs.agent_tx.clone().unwrap();
+                    let message_tx = agent_message_tx.clone().unwrap();
                     runner
                         .send_command(AgentCommand::Start {
                             mode,
@@ -267,6 +275,7 @@ async fn handle_research_key(
             *rs = ResearchSessionScreen::new(rs.mode.clone());
         }
         Key::F(1) => {
+            app.previous_screen = Screen::ResearchSession;
             app.screen = Screen::ConfigScreen;
         }
         _ => {}

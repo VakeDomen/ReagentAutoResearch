@@ -1,5 +1,6 @@
 use std::process::Command;
 
+#[allow(dead_code)]
 pub fn git_log(path: &str, max_count: u32) -> Result<String, String> {
     let output = Command::new("git")
         .arg("-C")
@@ -20,6 +21,7 @@ pub fn git_log(path: &str, max_count: u32) -> Result<String, String> {
     }
 }
 
+#[allow(dead_code)]
 pub fn git_diff(path: &str, args: &[&str]) -> Result<String, String> {
     let output = Command::new("git")
         .arg("-C")

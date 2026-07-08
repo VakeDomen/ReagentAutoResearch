@@ -19,6 +19,7 @@ pub struct ConfigField {
     pub name: String,
     pub value: String,
     pub placeholder: String,
+    pub cursor_position: usize,
 }
 
 impl ConfigScreen {
@@ -28,31 +29,49 @@ impl ConfigScreen {
                 name: "Provider".to_string(),
                 value: config.llm.provider.clone(),
                 placeholder: "openai | ollama".to_string(),
+                cursor_position: config.llm.provider.len(),
             },
             ConfigField {
                 name: "Base URL".to_string(),
                 value: config.llm.base_url.clone(),
                 placeholder: "https://api.openai.com/v1".to_string(),
+                cursor_position: config.llm.base_url.len(),
             },
             ConfigField {
                 name: "API Key".to_string(),
                 value: config.llm.api_key.clone(),
                 placeholder: "sk-...".to_string(),
+                cursor_position: config.llm.api_key.len(),
             },
             ConfigField {
                 name: "Model".to_string(),
                 value: config.llm.model.clone(),
                 placeholder: "gpt-4o".to_string(),
+                cursor_position: config.llm.model.len(),
             },
             ConfigField {
                 name: "Temperature".to_string(),
                 value: config.llm.sampling.temperature.to_string(),
                 placeholder: "0.7".to_string(),
+                cursor_position: config.llm.sampling.temperature.to_string().len(),
             },
             ConfigField {
                 name: "Max Tokens".to_string(),
                 value: config.llm.sampling.max_tokens.to_string(),
                 placeholder: "4096".to_string(),
+                cursor_position: config.llm.sampling.max_tokens.to_string().len(),
+            },
+            ConfigField {
+                name: "Top P".to_string(),
+                value: config.llm.sampling.top_p.to_string(),
+                placeholder: "0.9".to_string(),
+                cursor_position: config.llm.sampling.top_p.to_string().len(),
+            },
+            ConfigField {
+                name: "Num Ctx".to_string(),
+                value: config.llm.sampling.num_ctx.to_string(),
+                placeholder: "8192".to_string(),
+                cursor_position: config.llm.sampling.num_ctx.to_string().len(),
             },
         ];
         Self {
@@ -79,13 +98,35 @@ impl ConfigScreen {
 
     pub fn insert_char(&mut self, c: char) {
         if self.editing {
-            self.fields[self.selected_field].value.push(c);
+            let field = &mut self.fields[self.selected_field];
+            field.value.insert(field.cursor_position, c);
+            field.cursor_position += 1;
         }
     }
 
     pub fn delete_char(&mut self) {
         if self.editing {
-            self.fields[self.selected_field].value.pop();
+            let field = &mut self.fields[self.selected_field];
+            if field.cursor_position > 0 {
+                field.value.remove(field.cursor_position - 1);
+                field.cursor_position -= 1;
+            }
+        }
+    }
+
+    pub fn cursor_left(&mut self) {
+        if self.editing {
+            let field = &mut self.fields[self.selected_field];
+            field.cursor_position = field.cursor_position.saturating_sub(1);
+        }
+    }
+
+    pub fn cursor_right(&mut self) {
+        if self.editing {
+            let field = &mut self.fields[self.selected_field];
+            if field.cursor_position < field.value.len() {
+                field.cursor_position += 1;
+            }
         }
     }
 
@@ -100,7 +141,13 @@ impl ConfigScreen {
         if let Ok(tokens) = self.fields[5].value.parse::<u32>() {
             self.config.llm.sampling.max_tokens = tokens;
         }
-        self.config.save();
+        if let Ok(top_p) = self.fields[6].value.parse::<f64>() {
+            self.config.llm.sampling.top_p = top_p;
+        }
+        if let Ok(num_ctx) = self.fields[7].value.parse::<u32>() {
+            self.config.llm.sampling.num_ctx = num_ctx;
+        }
+        let _ = self.config.save();
     }
 }
 
@@ -131,7 +178,7 @@ impl Widget for &ConfigScreen {
                 let input = InputField {
                     value: &field.value,
                     placeholder: &field.placeholder,
-                    cursor_position: field.value.len(),
+                    cursor_position: field.cursor_position,
                     title: &field.name,
                     focused: self.editing && self.selected_field == i,
                 };
@@ -140,7 +187,7 @@ impl Widget for &ConfigScreen {
         }
 
         let footer = Paragraph::new(Line::from(
-            " ↑/↓ Navigate  |  Enter Toggle Edit  |  Esc Back  |  Ctrl+S Save",
+            " ↑/↓ Navigate  |  ←/→ Move Cursor  |  Enter Toggle Edit  |  Esc Back  |  Ctrl+S Save",
         ))
         .style(Style::default().fg(Color::DarkGray))
         .block(Block::default().borders(Borders::ALL));

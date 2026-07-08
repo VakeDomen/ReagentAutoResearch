@@ -1,5 +1,6 @@
 use std::process::Command;
 
+#[allow(dead_code)]
 pub fn grep_search(pattern: &str, path: &str, include: Option<&str>) -> Result<String, String> {
     let mut cmd = Command::new("rg");
     cmd.arg("--line-number").arg("--with-filename");

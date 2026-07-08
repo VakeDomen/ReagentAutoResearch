@@ -28,7 +28,6 @@ pub struct ResearchSessionScreen {
     pub tick: u64,
     pub status_text: String,
     pub agent_rx: Option<mpsc::Receiver<AgentMessage>>,
-    pub agent_tx: Option<mpsc::Sender<AgentMessage>>,
     empty_history: Vec<Line<'static>>,
     empty_output: Vec<Line<'static>>,
 }
@@ -50,7 +49,6 @@ impl ResearchSessionScreen {
             tick: 0,
             status_text: "Ready".to_string(),
             agent_rx: None,
-            agent_tx: None,
             empty_history: vec![Line::from(Span::styled(
                 " No prompts yet",
                 Style::default().fg(Color::DarkGray).italic(),
@@ -70,12 +68,15 @@ impl ResearchSessionScreen {
                     let raw_line = self.output_buffer[..pos].to_string();
                     let line = raw_line.trim_end_matches('\r').to_string();
                     let colored = color_line(&line);
-                    self.output_lines.push(colored);
+                    self.push_output_line(colored);
                     self.output_buffer = self.output_buffer[pos + 1..].to_string();
+                }
+                if self.auto_scroll {
+                    self.scroll_offset = self.output_lines.len().saturating_sub(1);
                 }
             }
             AgentMessage::StepStarted { step_number, description } => {
-                self.output_lines.push(Line::from(
+                self.push_output_line(Line::from(
                     Span::styled(
                         format!("> Step {}: {}", step_number, description),
                         Style::default().fg(Color::Yellow).add_modifier(ratatui::style::Modifier::BOLD),
@@ -85,7 +86,7 @@ impl ResearchSessionScreen {
             }
             AgentMessage::StepCompleted { step_number, result_summary } => {
                 self.steps_completed = step_number;
-                self.output_lines.push(Line::from(
+                self.push_output_line(Line::from(
                     Span::styled(
                         format!("[OK] Step {} complete: {}", step_number, result_summary),
                         Style::default().fg(Color::Green),
@@ -93,9 +94,15 @@ impl ResearchSessionScreen {
                 ));
             }
             AgentMessage::ToolCalled { tool_name, args } => {
-                self.output_lines.push(Line::from(
+                let args_str = serde_json::to_string(&args).unwrap_or_default();
+                let truncated = if args_str.len() > 200 {
+                    format!("{}...", &args_str[..200])
+                } else {
+                    args_str
+                };
+                self.push_output_line(Line::from(
                     Span::styled(
-                        format!("[TOOL] {} with {:?}", tool_name, args),
+                        format!("[TOOL] {} with {}", tool_name, truncated),
                         Style::default().fg(Color::Cyan).add_modifier(ratatui::style::Modifier::BOLD),
                     ),
                 ));
@@ -106,7 +113,7 @@ impl ResearchSessionScreen {
                 } else {
                     result.clone()
                 };
-                self.output_lines.push(Line::from(
+                self.push_output_line(Line::from(
                     Span::styled(
                         format!("[RESULT] {} returned: {}", tool_name, truncated),
                         Style::default().fg(Color::DarkGray),
@@ -117,16 +124,16 @@ impl ResearchSessionScreen {
                 if !self.output_buffer.is_empty() {
                     let raw = std::mem::take(&mut self.output_buffer);
                     let colored = color_line(&raw);
-                    self.output_lines.push(colored);
+                    self.push_output_line(colored);
                 }
-                self.output_lines.push(Line::from(
+                self.push_output_line(Line::from(
                     Span::styled(
                         "[DONE] Research Complete",
                         Style::default().fg(Color::Green).bg(Color::Rgb(0, 60, 0)),
                     ),
                 ));
                 for md_line in render_markdown(&response) {
-                    self.output_lines.push(md_line);
+                    self.push_output_line(md_line);
                 }
                 self.is_running = false;
                 self.status_text = "Complete".to_string();
@@ -135,9 +142,9 @@ impl ResearchSessionScreen {
                 if !self.output_buffer.is_empty() {
                     let raw = std::mem::take(&mut self.output_buffer);
                     let colored = color_line(&raw);
-                    self.output_lines.push(colored);
+                    self.push_output_line(colored);
                 }
-                self.output_lines.push(Line::from(
+                self.push_output_line(Line::from(
                     Span::styled(
                         format!("[ERROR] {}", message),
                         Style::default().fg(Color::Red).add_modifier(ratatui::style::Modifier::BOLD),
@@ -147,9 +154,12 @@ impl ResearchSessionScreen {
                 self.status_text = "Error".to_string();
             }
         }
+    }
 
-        if self.auto_scroll {
-            self.scroll_offset = self.output_lines.len().saturating_sub(1000);
+    fn push_output_line(&mut self, line: Line<'static>) {
+        self.output_lines.push(line);
+        if self.output_lines.len() > 10000 {
+            self.output_lines.remove(0);
         }
     }
 
@@ -175,12 +185,15 @@ impl ResearchSessionScreen {
         }
     }
 
-    pub fn get_prompt(&mut self) -> String {
-        let prompt = self.input_buffer.clone();
+    pub fn get_prompt(&mut self) -> Option<String> {
+        let prompt = self.input_buffer.trim().to_string();
+        if prompt.is_empty() {
+            return None;
+        }
         self.prompt_history.push(prompt.clone());
         self.input_buffer.clear();
         self.input_cursor = 0;
-        prompt
+        Some(prompt)
     }
 
     pub fn scroll_up(&mut self) {
@@ -190,10 +203,11 @@ impl ResearchSessionScreen {
 
     pub fn scroll_down(&mut self) {
         let max_offset = self.output_lines.len().saturating_sub(1);
-        if self.scroll_offset + 3 >= max_offset {
+        let new_offset = self.scroll_offset.saturating_add(3).min(max_offset);
+        if new_offset >= max_offset {
             self.auto_scroll = true;
         }
-        self.scroll_offset = self.scroll_offset.saturating_add(3).min(max_offset);
+        self.scroll_offset = new_offset;
     }
 
     pub fn tick(&mut self) {

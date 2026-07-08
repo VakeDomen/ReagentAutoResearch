@@ -55,8 +55,9 @@ impl Widget for &OutputPane<'_> {
                 .style(Style::default().fg(Color::DarkGray))
                 .thumb_style(Style::default().fg(Color::Cyan));
 
-            let total = self.content.len().saturating_sub(1);
-            let pos = self.scroll_offset.min(total);
+            let total = self.content.len().saturating_sub(visible_height);
+            let clamped_offset = self.scroll_offset.min(self.content.len().saturating_sub(1));
+            let pos = clamped_offset.min(total);
             let mut scrollbar_state = ScrollbarState::new(total).position(pos);
             scrollbar.render(scrollbar_area, buf, &mut scrollbar_state);
         }

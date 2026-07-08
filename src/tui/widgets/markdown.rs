@@ -56,7 +56,10 @@ pub fn render_markdown(text: &str) -> Vec<Line<'static>> {
                     .bg(Color::Rgb(30, 30, 30)),
             )));
         } else {
-            let spans = parse_inline_markdown(trimmed);
+            let trimmed_spans = parse_inline_markdown(trimmed);
+            let leading = &raw_line[..raw_line.len() - trimmed.len()];
+            let mut spans = vec![Span::raw(leading.to_string())];
+            spans.extend(trimmed_spans);
             lines.push(Line::from(spans));
         }
     }

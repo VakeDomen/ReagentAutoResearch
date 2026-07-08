@@ -1,4 +1,5 @@
-use crate::agent::{build_agent, spawn_notification_forwarder};
+use crate::agent::flows::build_agent_with_final_answer;
+use crate::agent::spawn_notification_forwarder;
 use crate::agent::types::AgentMessage;
 use crate::config::AppConfig;
 use tokio::sync::mpsc;
@@ -17,17 +18,18 @@ pub async fn run(
         .ok();
 
     let system_prompt =
-        "You are a competitive intelligence analyst. Compare companies/products across multiple dimensions. Use web scraping to gather data.";
+        "You are a competitive intelligence analyst. Compare companies/products across multiple dimensions. \
+         If web scraping is available, use it to gather data. When you have the complete comparison, call the \
+         `final_answer` tool.";
 
     let mcp_servers = config.crawlberg.mcp_server().map(|s| vec![s]);
 
-    let (mut agent, notification_rx) = build_agent(
+    let (mut agent, notification_rx) = build_agent_with_final_answer(
         config,
         "Competitive Intelligence Analyst",
         system_prompt,
-        None,
+        vec![],
         mcp_servers,
-        true,
     )
     .await?;
 

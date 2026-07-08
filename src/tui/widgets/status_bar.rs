@@ -52,7 +52,8 @@ impl Widget for &StatusBar<'_> {
             for span in &mut spans {
                 let span_len = span.content.len();
                 if span_len > remaining {
-                    span.content = span.content[..remaining].to_string().into();
+                    let char_count: usize = span.content.chars().take(remaining).map(|c| c.len_utf8()).sum();
+                    span.content = span.content[..char_count].to_string().into();
                     break;
                 }
                 remaining -= span_len;
