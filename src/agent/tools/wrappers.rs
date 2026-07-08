@@ -3,6 +3,7 @@ use reagent_rs::ToolExecutionError;
 use reagent_rs::tools::ToolBuilder;
 
 use super::arxiv_search;
+use super::clean_message;
 use super::fetch_url;
 use super::file_reader;
 use super::git_querier;
@@ -258,4 +259,9 @@ pub fn fetch_url_tool() -> Tool {
         })
         .build()
         .unwrap()
+}
+
+#[allow(dead_code)]
+pub fn clean_message_from_context_tool() -> Tool {
+    clean_message::clean_message_from_context_tool()
 }

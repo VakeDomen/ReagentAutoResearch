@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent::flows::final_answer_tool;
 use crate::agent::spawn_notification_forwarder;
+use crate::agent::tools::clean_message;
 use crate::agent::tools::fetch_url_tool;
 use crate::agent::tools::path_safety;
 use crate::agent::types::AgentMessage;
@@ -75,12 +76,19 @@ pub async fn run(
 
     let mcp_servers = config.crawlberg.mcp_server().map(|s| vec![s]);
 
-    let tools = vec![final_answer_tool(), fetch_url_tool()];
+    let tools = vec![
+        final_answer_tool(),
+        clean_message::clean_message_from_context_tool(),
+        fetch_url_tool(),
+    ];
 
     let system_prompt = format!(
         "{}\n\nIMPORTANT: When you have gathered enough information and are ready to provide the \
          final answer, call the `final_answer` tool with your complete ComparisonTable JSON response. \
-         Do NOT call `final_answer` until you are fully done.",
+         Do NOT call `final_answer` until you are fully done.\n\n\
+         IMPORTANT: Every tool result includes a **Message ID** at the end. If a tool's response \
+         is not useful, call `clean_message_from_context` with that message_id to truncate it \
+         and save context space.",
         system_prompt
     );
 
@@ -139,6 +147,62 @@ async fn competitive_flow_inner(agent: &mut Agent, prompt: String) -> Result<Mes
         }
 
         let tool_calls = response.message.tool_calls.as_ref().unwrap();
+
+        // Check for clean_message_from_context call first
+        let clean_call = tool_calls
+            .iter()
+            .find(|tc| tc.function.name == "clean_message_from_context");
+
+        if let Some(call) = clean_call {
+            let message_id = call.function.arguments["message_id"]
+                .as_str()
+                .unwrap_or("");
+
+            let truncated = if !message_id.is_empty() {
+                clean_message::truncate_message_by_id(&mut agent.history, message_id)
+            } else {
+                false
+            };
+
+            if truncated {
+                agent
+                    .notify_tool_request(call.clone())
+                    .await;
+                agent
+                    .notify_tool_success(format!(
+                        "Message `{}` has been truncated to save context space.",
+                        message_id
+                    ))
+                    .await;
+                agent.history.push(Message::tool(
+                    format!(
+                        "Successfully truncated message `{}`. The content has been replaced \
+                         with a notice that the output was not useful.",
+                        message_id
+                    ),
+                    call.id.clone().unwrap_or_else(|| "clean_message".to_string()),
+                ));
+            } else {
+                agent
+                    .notify_tool_request(call.clone())
+                    .await;
+                agent
+                    .notify_tool_error(format!(
+                        "No message found with ID `{}`. It may have already been removed or the ID is incorrect.",
+                        message_id
+                    ))
+                    .await;
+                agent.history.push(Message::tool(
+                    format!(
+                        "Error: No message found with ID `{}`. Check the ID and try again.",
+                        message_id
+                    ),
+                    call.id.clone().unwrap_or_else(|| "clean_message".to_string()),
+                ));
+            }
+            continue;
+        }
+
         let final_answer_call = tool_calls
             .iter()
             .find(|tc| tc.function.name == "final_answer");
@@ -205,7 +269,11 @@ async fn competitive_flow_inner(agent: &mut Agent, prompt: String) -> Result<Mes
                 }
             }
         } else {
-            let tool_messages = reagent_rs::call_tools(agent, tool_calls).await;
+            let mut tool_messages = reagent_rs::call_tools(agent, tool_calls).await;
+            // Post-process each tool result to append message ID footer
+            for msg in tool_messages.iter_mut() {
+                clean_message::append_message_id_footer(msg);
+            }
             for msg in tool_messages {
                 agent.history.push(msg);
             }

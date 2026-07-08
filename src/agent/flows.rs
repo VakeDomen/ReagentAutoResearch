@@ -6,6 +6,8 @@ use reagent_rs::{
     tools::ToolBuilder,
 };
 
+use crate::agent::tools::clean_message;
+
 pub fn final_answer_tool() -> Tool {
     ToolBuilder::new()
         .function_name("final_answer")
@@ -32,6 +34,10 @@ pub fn final_answer_tool() -> Tool {
         .unwrap()
 }
 
+pub fn clean_message_from_context_tool() -> Tool {
+    clean_message::clean_message_from_context_tool()
+}
+
 pub async fn build_agent_with_final_answer(
     config: &crate::config::AppConfig,
     name: &str,
@@ -46,11 +52,15 @@ pub async fn build_agent_with_final_answer(
 
     let mut tools = extra_tools;
     tools.push(final_answer_tool());
+    tools.push(clean_message_from_context_tool());
 
     let system_prompt = format!(
         "{}\n\nIMPORTANT: When you have gathered enough information and are ready to provide the \
          final answer, call the `final_answer` tool with your complete response. Do NOT call \
-         `final_answer` until you are fully done.",
+         `final_answer` until you are fully done.\n\n\
+         IMPORTANT: Every tool result includes a **Message ID** at the end. If a tool's response \
+         is not useful, call `clean_message_from_context` with that message_id to truncate it \
+         and save context space.",
         system_prompt
     );
 
@@ -96,6 +106,63 @@ async fn research_flow_inner(agent: &mut Agent, prompt: String) -> Result<Messag
         }
 
         let tool_calls = response.message.tool_calls.as_ref().unwrap();
+
+        // Check for clean_message_from_context call first
+        let clean_call = tool_calls
+            .iter()
+            .find(|tc| tc.function.name == "clean_message_from_context");
+
+        if let Some(call) = clean_call {
+            let message_id = call.function.arguments["message_id"]
+                .as_str()
+                .unwrap_or("");
+
+            let truncated = if !message_id.is_empty() {
+                clean_message::truncate_message_by_id(&mut agent.history, message_id)
+            } else {
+                false
+            };
+
+            if truncated {
+                agent
+                    .notify_tool_request(call.clone())
+                    .await;
+                agent
+                    .notify_tool_success(format!(
+                        "Message `{}` has been truncated to save context space.",
+                        message_id
+                    ))
+                    .await;
+                agent.history.push(Message::tool(
+                    format!(
+                        "Successfully truncated message `{}`. The content has been replaced \
+                         with a notice that the output was not useful.",
+                        message_id
+                    ),
+                    call.id.clone().unwrap_or_else(|| "clean_message".to_string()),
+                ));
+            } else {
+                agent
+                    .notify_tool_request(call.clone())
+                    .await;
+                agent
+                    .notify_tool_error(format!(
+                        "No message found with ID `{}`. It may have already been removed or the ID is incorrect.",
+                        message_id
+                    ))
+                    .await;
+                agent.history.push(Message::tool(
+                    format!(
+                        "Error: No message found with ID `{}`. Check the ID and try again.",
+                        message_id
+                    ),
+                    call.id.clone().unwrap_or_else(|| "clean_message".to_string()),
+                ));
+            }
+            continue;
+        }
+
+        // Check for final_answer call
         let final_answer_call = tool_calls
             .iter()
             .find(|tc| tc.function.name == "final_answer");
@@ -141,7 +208,12 @@ async fn research_flow_inner(agent: &mut Agent, prompt: String) -> Result<Messag
                 }
             }
         } else {
-            let tool_messages = reagent_rs::call_tools(agent, tool_calls).await;
+            // Execute all non-special tool calls
+            let mut tool_messages = reagent_rs::call_tools(agent, tool_calls).await;
+            // Post-process each tool result to append message ID footer
+            for msg in tool_messages.iter_mut() {
+                clean_message::append_message_id_footer(msg);
+            }
             for msg in tool_messages {
                 agent.history.push(msg);
             }
