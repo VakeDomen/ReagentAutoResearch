@@ -3,7 +3,7 @@ use ratatui::{
     text::{Line, Span},
 };
 
-pub fn render_markdown(text: &str) -> Vec<Line> {
+pub fn render_markdown(text: &str) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     for raw_line in text.lines() {
         let trimmed = raw_line.trim();
@@ -12,7 +12,7 @@ pub fn render_markdown(text: &str) -> Vec<Line> {
             continue;
         }
         if trimmed.starts_with("### ") {
-            let content = &trimmed[4..];
+            let content = trimmed[4..].to_string();
             lines.push(Line::from(Span::styled(
                 content,
                 Style::default()
@@ -20,7 +20,7 @@ pub fn render_markdown(text: &str) -> Vec<Line> {
                     .add_modifier(Modifier::BOLD),
             )));
         } else if trimmed.starts_with("## ") {
-            let content = &trimmed[3..];
+            let content = trimmed[3..].to_string();
             lines.push(Line::from(Span::styled(
                 content,
                 Style::default()
@@ -28,7 +28,7 @@ pub fn render_markdown(text: &str) -> Vec<Line> {
                     .add_modifier(Modifier::BOLD),
             )));
         } else if trimmed.starts_with("# ") {
-            let content = &trimmed[2..];
+            let content = trimmed[2..].to_string();
             lines.push(Line::from(Span::styled(
                 content,
                 Style::default()
@@ -36,19 +36,19 @@ pub fn render_markdown(text: &str) -> Vec<Line> {
                     .add_modifier(Modifier::BOLD),
             )));
         } else if trimmed.starts_with("- ") || trimmed.starts_with("* ") {
-            let content = &trimmed[2..];
+            let content = trimmed[2..].to_string();
             lines.push(Line::from(vec![
                 Span::styled(" • ", Style::default().fg(Color::DarkGray)),
                 Span::raw(content),
             ]));
         } else if trimmed.starts_with("**") && trimmed.ends_with("**") {
-            let content = &trimmed[2..trimmed.len() - 2];
+            let content = trimmed[2..trimmed.len() - 2].to_string();
             lines.push(Line::from(Span::styled(
                 content,
                 Style::default().add_modifier(Modifier::BOLD),
             )));
         } else if trimmed.starts_with('`') && trimmed.ends_with('`') {
-            let content = &trimmed[1..trimmed.len() - 1];
+            let content = trimmed[1..trimmed.len() - 1].to_string();
             lines.push(Line::from(Span::styled(
                 content,
                 Style::default()
@@ -63,18 +63,18 @@ pub fn render_markdown(text: &str) -> Vec<Line> {
     lines
 }
 
-fn parse_inline_markdown(text: &str) -> Vec<Span> {
+fn parse_inline_markdown(text: &str) -> Vec<Span<'static>> {
     let mut spans = Vec::new();
     let mut remaining = text;
     while !remaining.is_empty() {
         if let Some(pos) = remaining.find("**") {
-            let before = &remaining[..pos];
+            let before = remaining[..pos].to_string();
             if !before.is_empty() {
                 spans.push(Span::raw(before));
             }
             let after = &remaining[pos + 2..];
             if let Some(end) = after.find("**") {
-                let bold_text = &after[..end];
+                let bold_text = after[..end].to_string();
                 spans.push(Span::styled(
                     bold_text,
                     Style::default().add_modifier(Modifier::BOLD),
@@ -85,13 +85,13 @@ fn parse_inline_markdown(text: &str) -> Vec<Span> {
                 remaining = after;
             }
         } else if let Some(pos) = remaining.find('`') {
-            let before = &remaining[..pos];
+            let before = remaining[..pos].to_string();
             if !before.is_empty() {
                 spans.push(Span::raw(before));
             }
             let after = &remaining[pos + 1..];
             if let Some(end) = after.find('`') {
-                let code_text = &after[..end];
+                let code_text = after[..end].to_string();
                 spans.push(Span::styled(
                     code_text,
                     Style::default()
@@ -104,7 +104,7 @@ fn parse_inline_markdown(text: &str) -> Vec<Span> {
                 remaining = after;
             }
         } else {
-            spans.push(Span::raw(remaining));
+            spans.push(Span::raw(remaining.to_string()));
             break;
         }
     }

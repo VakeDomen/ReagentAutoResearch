@@ -45,8 +45,7 @@ impl Widget for &StatusBar<'_> {
 
         let line = Line::from(vec![spinner, tokens_text, steps_text, status]);
         let max_width = area.width as usize;
-        let rendered = line.clone();
-        let mut spans = rendered.spans;
+        let mut spans = line.spans;
         let total_len: usize = spans.iter().map(|s| s.content.len()).sum();
         if total_len > max_width {
             let mut remaining = max_width;

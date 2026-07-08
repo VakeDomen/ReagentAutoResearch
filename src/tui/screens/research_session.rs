@@ -9,6 +9,7 @@ use tokio::sync::mpsc;
 
 use crate::agent::types::{AgentMessage, ResearchMode};
 use crate::tui::widgets::input_field::InputField;
+use crate::tui::widgets::markdown::render_markdown;
 use crate::tui::widgets::output_pane::OutputPane;
 use crate::tui::widgets::status_bar::StatusBar;
 
@@ -20,6 +21,7 @@ pub struct ResearchSessionScreen {
     pub input_buffer: String,
     pub input_cursor: usize,
     pub scroll_offset: usize,
+    pub auto_scroll: bool,
     pub tokens_used: u64,
     pub steps_completed: usize,
     pub is_running: bool,
@@ -41,6 +43,7 @@ impl ResearchSessionScreen {
             input_buffer: String::new(),
             input_cursor: 0,
             scroll_offset: 0,
+            auto_scroll: true,
             tokens_used: 0,
             steps_completed: 0,
             is_running: false,
@@ -64,8 +67,10 @@ impl ResearchSessionScreen {
             AgentMessage::OutputChunk { text } => {
                 self.output_buffer.push_str(&text);
                 while let Some(pos) = self.output_buffer.find('\n') {
-                    let line = self.output_buffer[..pos].to_string();
-                    self.output_lines.push(Line::from(Span::raw(line)));
+                    let raw_line = self.output_buffer[..pos].to_string();
+                    let line = raw_line.trim_end_matches('\r').to_string();
+                    let colored = color_line(&line);
+                    self.output_lines.push(colored);
                     self.output_buffer = self.output_buffer[pos + 1..].to_string();
                 }
             }
@@ -73,7 +78,7 @@ impl ResearchSessionScreen {
                 self.output_lines.push(Line::from(
                     Span::styled(
                         format!("> Step {}: {}", step_number, description),
-                        Style::default().fg(Color::Yellow),
+                        Style::default().fg(Color::Yellow).add_modifier(ratatui::style::Modifier::BOLD),
                     ),
                 ));
                 self.status_text = description;
@@ -90,8 +95,8 @@ impl ResearchSessionScreen {
             AgentMessage::ToolCalled { tool_name, args } => {
                 self.output_lines.push(Line::from(
                     Span::styled(
-                        format!("[TOOL] Calling tool: {} with {:?}", tool_name, args),
-                        Style::default().fg(Color::Cyan),
+                        format!("[TOOL] {} with {:?}", tool_name, args),
+                        Style::default().fg(Color::Cyan).add_modifier(ratatui::style::Modifier::BOLD),
                     ),
                 ));
             }
@@ -109,11 +114,10 @@ impl ResearchSessionScreen {
                 ));
             }
             AgentMessage::Completed { response } => {
-                // Flush remaining output buffer
                 if !self.output_buffer.is_empty() {
-                    self.output_lines.push(Line::from(Span::raw(
-                        std::mem::take(&mut self.output_buffer),
-                    )));
+                    let raw = std::mem::take(&mut self.output_buffer);
+                    let colored = color_line(&raw);
+                    self.output_lines.push(colored);
                 }
                 self.output_lines.push(Line::from(
                     Span::styled(
@@ -121,17 +125,22 @@ impl ResearchSessionScreen {
                         Style::default().fg(Color::Green).bg(Color::Rgb(0, 60, 0)),
                     ),
                 ));
-                for line in response.lines() {
-                    self.output_lines.push(Line::from(Span::raw(line.to_string())));
+                for md_line in render_markdown(&response) {
+                    self.output_lines.push(md_line);
                 }
                 self.is_running = false;
                 self.status_text = "Complete".to_string();
             }
             AgentMessage::Error { message } => {
+                if !self.output_buffer.is_empty() {
+                    let raw = std::mem::take(&mut self.output_buffer);
+                    let colored = color_line(&raw);
+                    self.output_lines.push(colored);
+                }
                 self.output_lines.push(Line::from(
                     Span::styled(
                         format!("[ERROR] {}", message),
-                        Style::default().fg(Color::Red),
+                        Style::default().fg(Color::Red).add_modifier(ratatui::style::Modifier::BOLD),
                     ),
                 ));
                 self.is_running = false;
@@ -139,7 +148,9 @@ impl ResearchSessionScreen {
             }
         }
 
-        self.scroll_offset = self.output_lines.len().saturating_sub(1000);
+        if self.auto_scroll {
+            self.scroll_offset = self.output_lines.len().saturating_sub(1000);
+        }
     }
 
     pub fn insert_char(&mut self, c: char) {
@@ -173,15 +184,56 @@ impl ResearchSessionScreen {
     }
 
     pub fn scroll_up(&mut self) {
+        self.auto_scroll = false;
         self.scroll_offset = self.scroll_offset.saturating_sub(3);
     }
 
     pub fn scroll_down(&mut self) {
-        self.scroll_offset = self.scroll_offset.saturating_add(3);
+        let max_offset = self.output_lines.len().saturating_sub(1);
+        if self.scroll_offset + 3 >= max_offset {
+            self.auto_scroll = true;
+        }
+        self.scroll_offset = self.scroll_offset.saturating_add(3).min(max_offset);
     }
 
     pub fn tick(&mut self) {
         self.tick = self.tick.wrapping_add(1);
+    }
+}
+
+fn color_line(line: &str) -> Line<'static> {
+    let trimmed = line.trim();
+    if trimmed.starts_with('#') || trimmed.starts_with("##") || trimmed.starts_with("###") {
+        let content = trimmed.trim_start_matches('#').trim().to_string();
+        Line::from(Span::styled(
+            content,
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(ratatui::style::Modifier::BOLD),
+        ))
+    } else if trimmed.starts_with('-') || trimmed.starts_with('*') || trimmed.starts_with('+') {
+        let content = trimmed[1..].trim().to_string();
+        Line::from(vec![
+            Span::styled(" • ", Style::default().fg(Color::DarkGray)),
+            Span::styled(content, Style::default().fg(Color::White)),
+        ])
+    } else if trimmed.starts_with('`') && trimmed.ends_with('`') && trimmed.len() > 1 {
+        let content = trimmed[1..trimmed.len() - 1].to_string();
+        Line::from(Span::styled(
+            content,
+            Style::default()
+                .fg(Color::Green)
+                .bg(Color::Rgb(30, 30, 30)),
+        ))
+    } else if trimmed.starts_with("|") && trimmed.ends_with("|") {
+        Line::from(Span::styled(line.to_string(), Style::default().fg(Color::Blue)))
+    } else if trimmed.chars().all(|c| c == '=' || c == '-' || c == ' ') {
+        Line::from(Span::styled(line.to_string(), Style::default().fg(Color::DarkGray)))
+    } else {
+        Line::from(Span::styled(
+            line.to_string(),
+            Style::default().fg(Color::White),
+        ))
     }
 }
 
@@ -228,7 +280,7 @@ impl Widget for &ResearchSessionScreen {
             } else {
                 &history_lines
             },
-            scroll_offset: history_lines.len().saturating_sub(50),
+            scroll_offset: 0,
             title: " History ",
         };
         history_pane.render(main_chunks[0], buf);

@@ -5,7 +5,7 @@ use ratatui::{
     text::Line,
     widgets::{
         Block, Borders, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState,
-        StatefulWidget, Widget,
+        StatefulWidget, Widget, Wrap,
     },
 };
 
@@ -17,38 +17,48 @@ pub struct OutputPane<'a> {
 
 impl Widget for &OutputPane<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
+        let show_scrollbar = self.content.len() > 3;
+        let scrollbar_width: u16 = if show_scrollbar { 1 } else { 0 };
+
+        let block_area = Rect::new(
+            area.x,
+            area.y,
+            area.width.saturating_sub(scrollbar_width),
+            area.height,
+        );
+
         let block = Block::default()
             .title(self.title)
             .borders(Borders::ALL)
             .border_style(Style::default().fg(Color::Cyan));
 
-        let inner = block.inner(area);
-
+        let inner = block.inner(block_area);
         let visible_height = inner.height as usize;
-        let max_scroll = self.content.len().saturating_sub(visible_height);
-        let scroll = self.scroll_offset.min(max_scroll);
 
-        let visible_content: Vec<Line> = self
-            .content
-            .iter()
-            .skip(scroll)
-            .take(visible_height)
-            .cloned()
-            .collect();
+        let paragraph = Paragraph::new(self.content.to_vec())
+            .block(block)
+            .wrap(Wrap { trim: false })
+            .scroll((self.scroll_offset as u16, 0));
+        paragraph.render(block_area, buf);
 
-        let paragraph = Paragraph::new(visible_content).block(block);
-        paragraph.render(area, buf);
+        if show_scrollbar && self.content.len() > visible_height && visible_height > 0 {
+            let scrollbar_area = Rect::new(
+                block_area.right(),
+                area.y,
+                scrollbar_width,
+                area.height,
+            );
 
-        if self.content.len() > visible_height && visible_height > 0 {
             let scrollbar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
                 .begin_symbol(Some("↑"))
                 .end_symbol(Some("↓"))
                 .style(Style::default().fg(Color::DarkGray))
                 .thumb_style(Style::default().fg(Color::Cyan));
 
-            let mut scrollbar_state = ScrollbarState::new(self.content.len().saturating_sub(1))
-                .position(scroll);
-            scrollbar.render(area, buf, &mut scrollbar_state);
+            let total = self.content.len().saturating_sub(1);
+            let pos = self.scroll_offset.min(total);
+            let mut scrollbar_state = ScrollbarState::new(total).position(pos);
+            scrollbar.render(scrollbar_area, buf, &mut scrollbar_state);
         }
     }
 }

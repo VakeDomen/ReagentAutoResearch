@@ -178,21 +178,12 @@ pub fn spawn_notification_forwarder(
     tokio::spawn(async move {
         while let Some(notification) = notification_rx.recv().await {
             let msg = match notification.content {
-                reagent_rs::NotificationContent::Done(success, response) => {
-                    if success {
-                        if let Some(text) = response {
-                            AgentMessage::Completed { response: text }
-                        } else {
-                            continue;
-                        }
-                    } else {
-                        AgentMessage::Error {
-                            message: response.unwrap_or_default(),
-                        }
-                    }
+                reagent_rs::NotificationContent::Done(_success, _response) => {
+                    continue;
                 }
                 reagent_rs::NotificationContent::Token(token) => {
-                    AgentMessage::OutputChunk { text: token.value }
+                    let text = token.value.replace("\r\n", "\n").replace('\r', "\n");
+                    AgentMessage::OutputChunk { text }
                 }
                 reagent_rs::NotificationContent::ToolCallRequest(tc) => {
                     AgentMessage::ToolCalled {
