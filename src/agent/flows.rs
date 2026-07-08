@@ -6,7 +6,19 @@ use reagent_rs::{
     tools::ToolBuilder,
 };
 
-use crate::agent::tools::clean_message;
+use crate::agent::tools::{clean_message, compaction};
+
+/// The `num_ctx` value to use for compaction threshold checks.
+/// This is passed through from the config when building the agent.
+/// Defaults to 8192 if not provided.
+static mut COMPACTION_NUM_CTX: u32 = 8192;
+
+/// Set the context window size for compaction threshold calculations.
+pub fn set_compaction_num_ctx(num_ctx: u32) {
+    unsafe {
+        COMPACTION_NUM_CTX = num_ctx;
+    }
+}
 
 pub fn final_answer_tool() -> Tool {
     ToolBuilder::new()
@@ -53,15 +65,21 @@ pub async fn build_agent_with_final_answer(
     let mut tools = extra_tools;
     tools.push(final_answer_tool());
     tools.push(clean_message_from_context_tool());
+    tools.push(compaction::compaction_tool());
 
     let system_prompt = format!(
         "{}\n\nIMPORTANT: When you have gathered enough information and are ready to provide the \
          final answer, call the `final_answer` tool with your complete response. Do NOT call \
          `final_answer` until you are fully done.\n\n\
          IMPORTANT: Every tool result ends with a **Message ID**. If a response is not useful, \
-         call `clean_message_from_context` with that ID to remove it from context and save space.",
+         call `clean_message_from_context` with that ID to remove it from context and save space.\n\n\
+         IMPORTANT: If the conversation context is getting too large, call `compact_context` \
+         to summarize older messages and free up space for continued research.",
         system_prompt
     );
+
+    // Set the context window size for automatic compaction checks
+    set_compaction_num_ctx(config.llm.sampling.num_ctx);
 
     let (agent, notification_rx, _mcp_warning) = build_agent_with_flow(
         config,
@@ -106,7 +124,44 @@ async fn research_flow_inner(agent: &mut Agent, prompt: String) -> Result<Messag
 
         let tool_calls = response.message.tool_calls.as_ref().unwrap();
 
-        // Check for clean_message_from_context call first
+        // Check for compact_context call first (before clean_message)
+        let compact_call = tool_calls
+            .iter()
+            .find(|tc| tc.function.name == "compact_context");
+
+        if let Some(call) = compact_call {
+            agent.notify_tool_request(call.clone()).await;
+
+            let before_count = agent.history.len();
+            let compacted = compaction::compact_history(&mut agent.history);
+            let after_count = agent.history.len();
+
+            if compacted {
+                agent
+                    .notify_tool_success(format!(
+                        "Context compaction performed: reduced from {} messages to {} messages. \
+                         Older messages have been summarized. The most recent {} messages are preserved.",
+                        before_count, after_count, compaction::MIN_KEEP_RECENT
+                    ))
+                    .await;
+            } else {
+                agent
+                    .notify_tool_success(
+                        "Compaction was not needed — the conversation history is still small enough."
+                            .to_string(),
+                    )
+                    .await;
+            }
+
+            // If the assistant message that made this call has no text content
+            // (only tool_calls), remove it from history to avoid clutter
+            if response.message.content.is_none() || response.message.content.as_deref() == Some("") {
+                agent.history.retain(|m| m.id != response.message.id);
+            }
+            continue;
+        }
+
+        // Check for clean_message_from_context call
         let clean_call = tool_calls
             .iter()
             .find(|tc| tc.function.name == "clean_message_from_context");
@@ -145,8 +200,7 @@ async fn research_flow_inner(agent: &mut Agent, prompt: String) -> Result<Messag
             }
 
             // If the assistant message that made this call has no text content
-            // (only tool_calls), remove it from history to avoid clutter —
-            // the LLM will be re-called immediately anyway.
+            // (only tool_calls), remove it from history to avoid clutter
             if response.message.content.is_none() || response.message.content.as_deref() == Some("") {
                 agent.history.retain(|m| m.id != response.message.id);
             }
@@ -207,6 +261,22 @@ async fn research_flow_inner(agent: &mut Agent, prompt: String) -> Result<Messag
             }
             for msg in tool_messages {
                 agent.history.push(msg);
+            }
+
+            // Automatic compaction check: if history is too large, compact it
+            let num_ctx = unsafe { COMPACTION_NUM_CTX };
+            if compaction::should_compact(&agent.history, num_ctx) {
+                let before_count = agent.history.len();
+                if compaction::compact_history(&mut agent.history) {
+                    let after_count = agent.history.len();
+                    agent
+                        .notify_custom(serde_json::json!(format!(
+                            "[Automatic context compaction performed: reduced from {} to {} messages. \
+                             Older messages summarized to free up context space.]",
+                            before_count, after_count
+                        )))
+                        .await;
+                }
             }
         }
     }

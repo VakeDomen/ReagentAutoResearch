@@ -13,13 +13,25 @@ pub struct OutputPane<'a> {
     pub content: &'a [Line<'a>],
     pub scroll_offset: usize,
     pub title: &'a str,
+    /// Pre-computed wrapped content height. If `None`, it will be computed from scratch.
+    pub content_height: Option<usize>,
 }
 
 impl Widget for &OutputPane<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
         let inner_height = area.height.saturating_sub(2) as usize;
-        let inner_width_without_scrollbar = area.width.saturating_sub(3) as usize;
-        let content_height = wrapped_content_height(self.content, inner_width_without_scrollbar);
+
+        // Pre-compute the inner width for both scrollbar and no-scrollbar cases.
+        // Without scrollbar: block.inner() subtracts 2 (borders) → area.width - 2
+        // With scrollbar: block_area.width = area.width - 1, then block.inner() → area.width - 3
+        // We compute content height at the narrower width (with scrollbar) so that
+        // the scrollbar position stays consistent regardless of whether the scrollbar
+        // is shown (the wrap width can differ by 1 column, which is negligible).
+        let inner_width = area.width.saturating_sub(3) as usize;
+        let content_height = self.content_height.unwrap_or_else(|| {
+            wrapped_content_height(self.content, inner_width)
+        });
+
         let show_scrollbar = content_height > inner_height && area.width > 1;
 
         let block_area = Rect::new(
@@ -40,7 +52,6 @@ impl Widget for &OutputPane<'_> {
 
         let inner = block.inner(block_area);
         let visible_height = inner.height as usize;
-        let content_height = wrapped_content_height(self.content, inner.width as usize);
         let max_scroll = content_height.saturating_sub(visible_height);
         let scroll_offset = self.scroll_offset.min(max_scroll);
 
@@ -216,6 +227,7 @@ mod tests {
             content: &lines,
             scroll_offset: usize::MAX,
             title: " Output ",
+            content_height: None,
         };
         let backend = TestBackend::new(20, 5);
         let mut terminal = Terminal::new(backend).unwrap();

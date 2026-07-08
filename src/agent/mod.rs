@@ -392,6 +392,15 @@ pub fn spawn_notification_forwarder(
                         break;
                     }
                 }
+                reagent_rs::NotificationContent::Custom(val) => {
+                    // Forward custom notifications (e.g., compaction info) as output chunks
+                    if let Some(text) = val.as_str() {
+                        let msg = AgentMessage::OutputChunk { text: text.to_string() };
+                        if message_tx.send(msg).await.is_err() {
+                            break;
+                        }
+                    }
+                }
                 _ => continue,
             };
         }

@@ -143,5 +143,5 @@ pub struct UiConfig {
 }
 
 const fn default_scroll_step() -> usize {
-    3
+    6
 }

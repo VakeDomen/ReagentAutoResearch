@@ -195,18 +195,32 @@ impl ResearchSessionScreen {
                 self.is_running = false;
                 self.status_text = "Error".to_string();
             }
+            AgentMessage::CompactionInfo {
+                compacted_count,
+                remaining_count,
+            } => {
+                self.push_output_line(Line::from(Span::styled(
+                    format!(
+                        "[COMPACT] Compressed {} messages into summary. {} messages remaining.",
+                        compacted_count, remaining_count
+                    ),
+                    Style::default()
+                        .fg(Color::Cyan)
+                        .add_modifier(ratatui::style::Modifier::DIM),
+                )));
+            }
         }
     }
 
     fn push_output_line(&mut self, line: Line<'static>) {
         self.output_lines.push(line);
         if self.auto_scroll {
-            self.scroll_to_bottom();
+            self.scroll_offset = self.max_scroll_offset();
         }
         if self.output_lines.len() > 10000 {
             self.output_lines.remove(0);
             if self.auto_scroll {
-                self.scroll_to_bottom();
+                self.scroll_offset = self.max_scroll_offset();
             } else if self.scroll_offset > 0 {
                 self.scroll_offset = self.scroll_offset.saturating_sub(1);
             }
@@ -289,24 +303,14 @@ impl ResearchSessionScreen {
     fn set_output_viewport(&mut self, width: usize, height: usize) {
         self.output_viewport_width = width;
         self.output_viewport_height = height;
-        if self.auto_scroll {
-            self.scroll_to_bottom();
-        } else {
-            self.clamp_scroll();
-        }
+        // Note: clamping / auto-scroll is deferred to render() where we compute
+        // wrapped_content_height once and reuse it for both viewport adjustment
+        // and the OutputPane widget.
     }
 
     fn max_scroll_offset(&self) -> usize {
         wrapped_content_height(&self.output_lines, self.output_viewport_width)
             .saturating_sub(self.output_viewport_height)
-    }
-
-    fn clamp_scroll(&mut self) {
-        self.scroll_offset = self.scroll_offset.min(self.max_scroll_offset());
-    }
-
-    fn scroll_to_bottom(&mut self) {
-        self.scroll_offset = self.max_scroll_offset();
     }
 
     pub fn insert_char(&mut self, c: char) {
@@ -364,8 +368,9 @@ impl ResearchSessionScreen {
 
     pub fn scroll_down(&mut self) {
         self.scroll_offset = self.scroll_offset.saturating_add(self.scroll_step);
-        self.clamp_scroll();
-        self.auto_scroll = self.scroll_offset == self.max_scroll_offset();
+        let max = self.max_scroll_offset();
+        self.scroll_offset = self.scroll_offset.min(max);
+        self.auto_scroll = self.scroll_offset == max;
     }
 
     pub fn scroll_page_up(&mut self) {
@@ -377,8 +382,9 @@ impl ResearchSessionScreen {
     pub fn scroll_page_down(&mut self) {
         let amount = self.output_viewport_height.max(1);
         self.scroll_offset = self.scroll_offset.saturating_add(amount);
-        self.clamp_scroll();
-        self.auto_scroll = self.scroll_offset == self.max_scroll_offset();
+        let max = self.max_scroll_offset();
+        self.scroll_offset = self.scroll_offset.min(max);
+        self.auto_scroll = self.scroll_offset == max;
     }
 
     pub fn tick(&mut self) {
@@ -634,10 +640,25 @@ impl Widget for &mut ResearchSessionScreen {
         // Account for block borders (2) and potential scrollbar column (1)
         // so that wrapped_content_height matches what OutputPane::render computes
         // when a scrollbar is present.
-        self.set_output_viewport(
-            main_chunks[0].width.saturating_sub(3) as usize,
-            main_chunks[0].height.saturating_sub(2) as usize,
-        );
+        let viewport_width = main_chunks[0].width.saturating_sub(3) as usize;
+        let viewport_height = main_chunks[0].height.saturating_sub(2) as usize;
+        self.set_output_viewport(viewport_width, viewport_height);
+
+        // Compute wrapped content height once and reuse it for both viewport
+        // clamping/auto-scroll and the OutputPane widget.
+        let content = if self.output_lines.is_empty() {
+            &self.empty_output
+        } else {
+            &self.output_lines
+        };
+        let content_height = wrapped_content_height(content, viewport_width);
+
+        // Apply auto-scroll or clamp using the pre-computed content_height
+        if self.auto_scroll {
+            self.scroll_offset = content_height.saturating_sub(viewport_height);
+        } else {
+            self.scroll_offset = self.scroll_offset.min(content_height.saturating_sub(viewport_height));
+        }
 
         let context_view = ContextView {
             prompt_history: &self.prompt_history,
@@ -651,13 +672,10 @@ impl Widget for &mut ResearchSessionScreen {
         context_view.render(main_chunks[1], buf);
 
         let output_pane = OutputPane {
-            content: if self.output_lines.is_empty() {
-                &self.empty_output
-            } else {
-                &self.output_lines
-            },
+            content,
             scroll_offset: self.scroll_offset,
             title: " Agent Output ",
+            content_height: Some(content_height),
         };
         output_pane.render(main_chunks[0], buf);
 

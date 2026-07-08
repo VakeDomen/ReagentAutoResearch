@@ -97,6 +97,13 @@ pub enum AgentMessage {
         /// Approximate token count per message role (e.g. "system", "user", "assistant", "tool").
         role_breakdown: BTreeMap<String, usize>,
     },
+    /// Compaction of conversation history was performed.
+    CompactionInfo {
+        /// Number of messages that were compacted into a summary.
+        compacted_count: usize,
+        /// Number of messages remaining in history.
+        remaining_count: usize,
+    },
 }
 
 #[derive(Debug)]

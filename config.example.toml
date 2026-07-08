@@ -16,6 +16,6 @@ command = "./scripts/crawlberg_mcp_stdio"
 
 [ui]
 theme = "default"
-# Number of lines to scroll per arrow key press (default: 3).
+# Number of lines to scroll per arrow key press (default: 6).
 # Higher = more sensitive, lower = less sensitive.
-scroll_step = 3
+scroll_step = 6
