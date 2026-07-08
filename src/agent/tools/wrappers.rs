@@ -155,6 +155,13 @@ pub fn patch_tool() -> Tool {
             "string",
             "The replacement text.",
         )
+        .add_property(
+            "replacement_text",
+            "string",
+            "Optional alternative to `new_string`. If provided, this text will be used as the replacement \
+             instead of `new_string`. This allows the model to specify replacement content in a separate \
+             parameter for clarity. If both `new_string` and `replacement_text` are provided, `replacement_text` takes precedence.",
+        )
         .executor_fn(|args: serde_json::Value| {
             Box::pin(async move {
                 let path = args["path"]
@@ -166,7 +173,11 @@ pub fn patch_tool() -> Tool {
                 let new_string = args["new_string"]
                     .as_str()
                     .ok_or_else(|| ToolExecutionError::ExecutionFailed("missing 'new_string' argument".into()))?;
-                let (success, diff) = patch::patch_file(path, old_string, new_string)
+                // Use replacement_text if provided (takes precedence over new_string)
+                let replacement = args["replacement_text"]
+                    .as_str()
+                    .unwrap_or(new_string);
+                let (success, diff) = patch::patch_file(path, old_string, replacement)
                     .map_err(|e| ToolExecutionError::ExecutionFailed(e.into()))?;
                 if success {
                     Ok(format!("Patch applied successfully.\n{}", diff))

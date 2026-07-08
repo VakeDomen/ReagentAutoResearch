@@ -52,6 +52,8 @@ pub struct ResearchSessionScreen {
     pub max_context: u32,
     /// Token count per message role (e.g. "system", "user", "assistant", "tool").
     pub role_breakdown: BTreeMap<String, usize>,
+    /// Count of how many times each tool has been called.
+    pub tool_call_counts: BTreeMap<String, usize>,
 }
 
 impl ResearchSessionScreen {
@@ -86,6 +88,7 @@ impl ResearchSessionScreen {
             max_context: 0,
             role_breakdown: BTreeMap::new(),
             scroll_step,
+            tool_call_counts: BTreeMap::new(),
         }
     }
 
@@ -154,6 +157,7 @@ impl ResearchSessionScreen {
                 )));
             }
             AgentMessage::ToolCalled { tool_name, args } => {
+                *self.tool_call_counts.entry(tool_name.clone()).or_insert(0) += 1;
                 self.push_tool_call(&tool_name, &args);
             }
             AgentMessage::ToolResult { tool_name, result } => {
@@ -685,6 +689,7 @@ impl Widget for &mut ResearchSessionScreen {
             total_completion_tokens: self.total_completion_tokens,
             history_tokens: self.history_tokens,
             max_context: self.max_context,
+            tool_call_counts: &self.tool_call_counts,
         };
         status.render(chunks[3], buf);
     }
