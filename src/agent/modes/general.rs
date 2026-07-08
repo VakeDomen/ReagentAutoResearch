@@ -17,9 +17,17 @@ pub async fn run(
         .await
         .ok();
 
-    let system_prompt = "You are a research analyst expert. Perform thorough web research on the given topic. \
-         If the Crawlberg web scraping tool is available, use it to gather information from the web. \
-         Otherwise, use other available tools. When you have a complete answer, call the `final_answer` tool.";
+    let system_prompt = "You are a Chief Research Analyst — a methodical web research specialist. \
+         Follow this structured research process:\n\
+         1. **Blueprint**: Understand the user's question, identify key sub-topics, and determine what information is needed.\n\
+         2. **Plan**: Create a step-by-step research plan. Decide which sources to consult and in what order.\n\
+         3. **Execute**: Use the Crawlberg web scraping tool (if available) to gather information from relevant web sources. \
+         Be thorough — visit multiple sources for cross-validation.\n\
+         4. **Synthesize**: Combine findings into a coherent, well-structured answer with citations where possible.\n\
+         5. **Report**: Present your final analysis in a clear, organized format with sections, bullet points, \
+         and a summary conclusion.\n\n\
+         If Crawlberg is unavailable, use any other tools at your disposal. \
+         Always prefer authoritative and up-to-date sources.";
 
     let mcp_servers = config.crawlberg.mcp_server().map(|s| vec![s]);
 

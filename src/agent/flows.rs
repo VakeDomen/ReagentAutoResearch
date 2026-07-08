@@ -12,7 +12,8 @@ pub fn final_answer_tool() -> Tool {
         .function_description(
             "Call this tool when you have completed your research and have the final answer. \
              This will submit your final response and end the research session. \
-             DO NOT use this tool unless you are fully done — provide the complete final answer as the 'response' parameter.",
+             DO NOT use this tool unless you are fully done — provide the complete final answer \
+             as the 'response' parameter. Do NOT call final_answer multiple times.",
         )
         .add_required_property(
             "response",

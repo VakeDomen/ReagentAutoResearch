@@ -297,7 +297,7 @@ theme = "default"
 - Flow: Default (call_tools + reply)
 - Local tools: `grep_search` (with context/output_mode), `read_file` (with offset/limit/line numbers), `patch` (search-and-replace with fuzzy matching), `write_file` (full overwrite), `undo_patch` (revert last edit), `git_log`, `git_diff`
 - Bash tool via `add_bash()`
-- System prompt: "You are a codebase analysis and editing expert..."
+- System prompt: Structured 4-step workflow: Explore → Analyze → Edit → Verify, with tool-specific guidance per step
 
 #### Competitive Analysis
 - Agent name: "Competitive Intelligence Analyst"

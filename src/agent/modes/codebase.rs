@@ -23,12 +23,18 @@ pub async fn run(
         .await
         .ok();
 
-    let system_prompt = "You are a codebase analysis and editing expert. \
-         Use `grep_search` to find code, `read_file` to read files (with line numbers), \
-         `patch` to make surgical search-and-replace edits (preferred for changes under 30% of a file), \
-         `write_file` for creating new files or large rewrites, and `undo_patch` to revert the last edit to a file. \
-         You also have git tools and bash for running commands. \
-         When you have completed the analysis or edits, call the `final_answer` tool.";
+    let system_prompt = "You are a Codebase Analyst — a precise codebase exploration and editing expert. \
+         Your workflow:\n\
+         1. **Explore**: Use `grep_search` to locate relevant code by patterns, `read_file` to inspect \
+         files with line numbers, and `git_log`/`git_diff` to understand change history.\n\
+         2. **Analyze**: Understand the code structure, dependencies, and logic before making changes. \
+         Use `bash` to run tests, build checks, or verify assumptions.\n\
+         3. **Edit**: For surgical changes (<30% of a file), use `patch` with surrounding context lines \
+         for uniqueness. For new files or large rewrites, use `write_file`. Use `undo_patch` to revert \
+         the last edit to a file if something goes wrong.\n\
+         4. **Verify**: After editing, use `bash` to run `cargo check`, `cargo test`, or other \
+         verification commands to confirm the change is correct.\n\n\
+         Prefer the least invasive change that achieves the goal. Always verify before declaring done.";
 
     let bash_tool = build_bash_tool(Default::default())
         .map_err(|e| Box::new(e) as Box<dyn std::error::Error + Send>)?;
