@@ -1,0 +1,265 @@
+use ratatui::{
+    buffer::Buffer,
+    layout::{Constraint, Direction, Layout, Rect},
+    style::{Color, Style},
+    text::{Line, Span},
+    widgets::{Paragraph, Widget},
+};
+use tokio::sync::mpsc;
+
+use crate::agent::types::{AgentMessage, ResearchMode};
+use crate::tui::widgets::input_field::InputField;
+use crate::tui::widgets::output_pane::OutputPane;
+use crate::tui::widgets::status_bar::StatusBar;
+
+pub struct ResearchSessionScreen {
+    pub mode: ResearchMode,
+    pub prompt_history: Vec<String>,
+    pub output_lines: Vec<Line<'static>>,
+    pub output_buffer: String,
+    pub input_buffer: String,
+    pub input_cursor: usize,
+    pub scroll_offset: usize,
+    pub tokens_used: u64,
+    pub steps_completed: usize,
+    pub is_running: bool,
+    pub tick: u64,
+    pub status_text: String,
+    pub agent_rx: Option<mpsc::Receiver<AgentMessage>>,
+    pub agent_tx: Option<mpsc::Sender<AgentMessage>>,
+    empty_history: Vec<Line<'static>>,
+    empty_output: Vec<Line<'static>>,
+}
+
+impl ResearchSessionScreen {
+    pub fn new(mode: ResearchMode) -> Self {
+        Self {
+            mode,
+            prompt_history: Vec::new(),
+            output_lines: Vec::new(),
+            output_buffer: String::new(),
+            input_buffer: String::new(),
+            input_cursor: 0,
+            scroll_offset: 0,
+            tokens_used: 0,
+            steps_completed: 0,
+            is_running: false,
+            tick: 0,
+            status_text: "Ready".to_string(),
+            agent_rx: None,
+            agent_tx: None,
+            empty_history: vec![Line::from(Span::styled(
+                " No prompts yet",
+                Style::default().fg(Color::DarkGray).italic(),
+            ))],
+            empty_output: vec![Line::from(Span::styled(
+                " Output will appear here",
+                Style::default().fg(Color::DarkGray).italic(),
+            ))],
+        }
+    }
+
+    pub fn handle_message(&mut self, msg: AgentMessage) {
+        match msg {
+            AgentMessage::OutputChunk { text } => {
+                self.output_buffer.push_str(&text);
+                while let Some(pos) = self.output_buffer.find('\n') {
+                    let line = self.output_buffer[..pos].to_string();
+                    self.output_lines.push(Line::from(Span::raw(line)));
+                    self.output_buffer = self.output_buffer[pos + 1..].to_string();
+                }
+            }
+            AgentMessage::StepStarted { step_number, description } => {
+                self.output_lines.push(Line::from(
+                    Span::styled(
+                        format!("> Step {}: {}", step_number, description),
+                        Style::default().fg(Color::Yellow),
+                    ),
+                ));
+                self.status_text = description;
+            }
+            AgentMessage::StepCompleted { step_number, result_summary } => {
+                self.steps_completed = step_number;
+                self.output_lines.push(Line::from(
+                    Span::styled(
+                        format!("[OK] Step {} complete: {}", step_number, result_summary),
+                        Style::default().fg(Color::Green),
+                    ),
+                ));
+            }
+            AgentMessage::ToolCalled { tool_name, args } => {
+                self.output_lines.push(Line::from(
+                    Span::styled(
+                        format!("[TOOL] Calling tool: {} with {:?}", tool_name, args),
+                        Style::default().fg(Color::Cyan),
+                    ),
+                ));
+            }
+            AgentMessage::ToolResult { tool_name, result } => {
+                let truncated = if result.len() > 100 {
+                    format!("{}...", &result[..100])
+                } else {
+                    result.clone()
+                };
+                self.output_lines.push(Line::from(
+                    Span::styled(
+                        format!("[RESULT] {} returned: {}", tool_name, truncated),
+                        Style::default().fg(Color::DarkGray),
+                    ),
+                ));
+            }
+            AgentMessage::Completed { response } => {
+                // Flush remaining output buffer
+                if !self.output_buffer.is_empty() {
+                    self.output_lines.push(Line::from(Span::raw(
+                        std::mem::take(&mut self.output_buffer),
+                    )));
+                }
+                self.output_lines.push(Line::from(
+                    Span::styled(
+                        "[DONE] Research Complete",
+                        Style::default().fg(Color::Green).bg(Color::Rgb(0, 60, 0)),
+                    ),
+                ));
+                for line in response.lines() {
+                    self.output_lines.push(Line::from(Span::raw(line.to_string())));
+                }
+                self.is_running = false;
+                self.status_text = "Complete".to_string();
+            }
+            AgentMessage::Error { message } => {
+                self.output_lines.push(Line::from(
+                    Span::styled(
+                        format!("[ERROR] {}", message),
+                        Style::default().fg(Color::Red),
+                    ),
+                ));
+                self.is_running = false;
+                self.status_text = "Error".to_string();
+            }
+        }
+
+        self.scroll_offset = self.output_lines.len().saturating_sub(1000);
+    }
+
+    pub fn insert_char(&mut self, c: char) {
+        self.input_buffer.insert(self.input_cursor, c);
+        self.input_cursor += 1;
+    }
+
+    pub fn delete_char(&mut self) {
+        if self.input_cursor > 0 {
+            self.input_buffer.remove(self.input_cursor - 1);
+            self.input_cursor -= 1;
+        }
+    }
+
+    pub fn cursor_left(&mut self) {
+        self.input_cursor = self.input_cursor.saturating_sub(1);
+    }
+
+    pub fn cursor_right(&mut self) {
+        if self.input_cursor < self.input_buffer.len() {
+            self.input_cursor += 1;
+        }
+    }
+
+    pub fn get_prompt(&mut self) -> String {
+        let prompt = self.input_buffer.clone();
+        self.prompt_history.push(prompt.clone());
+        self.input_buffer.clear();
+        self.input_cursor = 0;
+        prompt
+    }
+
+    pub fn scroll_up(&mut self) {
+        self.scroll_offset = self.scroll_offset.saturating_sub(3);
+    }
+
+    pub fn scroll_down(&mut self) {
+        self.scroll_offset = self.scroll_offset.saturating_add(3);
+    }
+
+    pub fn tick(&mut self) {
+        self.tick = self.tick.wrapping_add(1);
+    }
+}
+
+impl Widget for &ResearchSessionScreen {
+    fn render(self, area: Rect, buf: &mut Buffer) {
+        let chunks = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Length(1),
+                Constraint::Min(1),
+                Constraint::Length(3),
+                Constraint::Length(1),
+            ])
+            .split(area);
+
+        let title = Line::from(vec![
+            Span::styled(
+                format!(" {} ", self.mode.label()),
+                Style::default().fg(Color::Cyan),
+            ),
+            Span::raw(" | "),
+            Span::styled("F1: Config", Style::default().fg(Color::DarkGray)),
+            Span::raw(" | "),
+            Span::styled("Esc: Back", Style::default().fg(Color::DarkGray)),
+        ]);
+        Paragraph::new(title)
+            .style(Style::default().bg(Color::Rgb(20, 20, 30)))
+            .render(chunks[0], buf);
+
+        let main_chunks = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([Constraint::Percentage(30), Constraint::Percentage(70)])
+            .split(chunks[1]);
+
+        let history_lines: Vec<Line> = self
+            .prompt_history
+            .iter()
+            .map(|p| Line::from(Span::raw(p.clone())))
+            .collect();
+
+        let history_pane = OutputPane {
+            content: if history_lines.is_empty() {
+                &self.empty_history
+            } else {
+                &history_lines
+            },
+            scroll_offset: history_lines.len().saturating_sub(50),
+            title: " History ",
+        };
+        history_pane.render(main_chunks[0], buf);
+
+        let output_pane = OutputPane {
+            content: if self.output_lines.is_empty() {
+                &self.empty_output
+            } else {
+                &self.output_lines
+            },
+            scroll_offset: self.scroll_offset,
+            title: " Agent Output ",
+        };
+        output_pane.render(main_chunks[1], buf);
+
+        let input = InputField {
+            value: &self.input_buffer,
+            placeholder: "Type your research question...",
+            cursor_position: self.input_cursor,
+            title: " Input ",
+            focused: !self.is_running,
+        };
+        input.render(chunks[2], buf);
+
+        let status = StatusBar {
+            tokens: self.tokens_used,
+            steps: self.steps_completed,
+            spinning: self.is_running,
+            tick: self.tick,
+            status_text: &self.status_text,
+        };
+        status.render(chunks[3], buf);
+    }
+}

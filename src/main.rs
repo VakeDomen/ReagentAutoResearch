@@ -1,0 +1,274 @@
+mod config;
+mod agent;
+mod tui;
+
+use agent::types::{AgentCommand, ResearchMode};
+use color_eyre::eyre::Result;
+use config::AppConfig;
+use crossterm::{
+    event::{DisableMouseCapture, EnableMouseCapture},
+    execute,
+    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
+};
+use ratatui::{backend::CrosstermBackend, Terminal};
+use std::time::Duration;
+use tokio::sync::mpsc;
+use tui::app::{App, Screen};
+use tui::event::{Event, EventLoop, Key};
+use tui::screens::config_screen::ConfigScreen;
+use tui::screens::mode_select::ModeSelectScreen;
+use tui::screens::research_session::ResearchSessionScreen;
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let panic_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |panic| {
+        let _ = disable_raw_mode();
+        let _ = execute!(std::io::stdout(), LeaveAlternateScreen, DisableMouseCapture);
+        panic_hook(panic);
+        std::process::exit(1);
+    }));
+
+    color_eyre::install()?;
+
+    // Log to file instead of stdout to avoid corrupting the TUI
+    let log_dir = AppConfig::config_path().parent().unwrap_or(&std::path::PathBuf::from(".")).to_owned();
+    std::fs::create_dir_all(&log_dir).ok();
+    let log_file = std::fs::File::create(log_dir.join("research.log"))
+        .expect("Failed to create log file");
+    let log_writer = std::sync::Mutex::new(log_file);
+
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .with_writer(log_writer)
+        .with_ansi(false)
+        .init();
+
+    // Initialize terminal
+    enable_raw_mode()?;
+    let mut stdout = std::io::stdout();
+    execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
+    let backend = CrosstermBackend::new(stdout);
+    let mut terminal = Terminal::new(backend)?;
+
+    // Load config
+    let config = AppConfig::load();
+    let mut app = App::new(config);
+
+    // Event loop
+    let mut event_loop = EventLoop::new(Duration::from_millis(16));
+
+    // Screens
+    let mut mode_select = ModeSelectScreen::new();
+    let mut config_screen: Option<ConfigScreen> = None;
+    let mut research_session: Option<ResearchSessionScreen> = None;
+    let mut agent_runner: Option<agent::AgentRunner> = None;
+
+    let result = run_app(
+        &mut terminal,
+        &mut event_loop,
+        &mut app,
+        &mut mode_select,
+        &mut config_screen,
+        &mut research_session,
+        &mut agent_runner,
+    )
+    .await;
+
+    // Cleanup
+    disable_raw_mode()?;
+    execute!(
+        terminal.backend_mut(),
+        LeaveAlternateScreen,
+        DisableMouseCapture
+    )?;
+    terminal.show_cursor()?;
+
+    if let Err(e) = result {
+        tracing::error!("Application error: {e:?}");
+    }
+
+    Ok(())
+}
+
+async fn run_app(
+    terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>,
+    event_loop: &mut EventLoop,
+    app: &mut App,
+    mode_select: &mut ModeSelectScreen,
+    config_screen: &mut Option<ConfigScreen>,
+    research_session: &mut Option<ResearchSessionScreen>,
+    agent_runner: &mut Option<agent::AgentRunner>,
+) -> Result<()> {
+    loop {
+        // Drain agent messages from the session's receiver (non-blocking)
+        if let Some(session) = research_session.as_mut() {
+            if let Some(rx) = &mut session.agent_rx {
+                let mut messages = Vec::new();
+                while let Ok(msg) = rx.try_recv() {
+                    messages.push(msg);
+                }
+                for msg in messages {
+                    session.handle_message(msg);
+                }
+            }
+        }
+
+        terminal.draw(|f| {
+            let size = f.area();
+            match app.screen {
+                Screen::SelectMode => {
+                    f.render_widget(&mut *mode_select, size);
+                }
+                Screen::ConfigScreen => {
+                    if let Some(cs) = config_screen.as_ref() {
+                        f.render_widget(cs, size);
+                    }
+                }
+                Screen::ResearchSession => {
+                    if let Some(rs) = research_session.as_ref() {
+                        f.render_widget(rs, size);
+                    }
+                }
+            }
+        })?;
+
+        // Handle events
+        if let Some(event) = event_loop.next().await {
+            match event {
+                Event::Key(key) => {
+                    match app.screen {
+                        Screen::SelectMode => handle_mode_select_key(
+                            key, app, mode_select, config_screen, research_session, agent_runner,
+                        ),
+                        Screen::ConfigScreen => {
+                            handle_config_key(key, app, config_screen.as_mut().unwrap());
+                        }
+                        Screen::ResearchSession => {
+                            handle_research_key(
+                                key,
+                                app,
+                                research_session.as_mut().unwrap(),
+                                agent_runner.as_mut().unwrap(),
+                            )
+                            .await;
+                        }
+                    }
+                }
+                Event::Tick => {
+                    if let Some(rs) = research_session.as_mut() {
+                        rs.tick();
+                    }
+                }
+                Event::Resize(_, _) => {}
+            }
+        }
+
+        if app.should_quit {
+            break;
+        }
+    }
+
+    Ok(())
+}
+
+fn handle_mode_select_key(
+    key: Key,
+    app: &mut App,
+    mode_select: &mut ModeSelectScreen,
+    config_screen: &mut Option<ConfigScreen>,
+    research_session: &mut Option<ResearchSessionScreen>,
+    agent_runner: &mut Option<agent::AgentRunner>,
+) {
+    match key {
+        Key::Up | Key::Char('k') => mode_select.previous(),
+        Key::Down | Key::Char('j') => mode_select.next(),
+        Key::Enter => {
+            let mode = mode_select.selected_mode();
+            app.selected_mode = Some(mode.clone());
+            app.screen = Screen::ResearchSession;
+
+            let (agent_message_tx, agent_message_rx) = mpsc::channel(256);
+
+            let mut session = ResearchSessionScreen::new(mode.clone());
+            session.agent_rx = Some(agent_message_rx);
+            session.agent_tx = Some(agent_message_tx);
+            *research_session = Some(session);
+
+            *agent_runner = Some(agent::AgentRunner::new(app.config.clone()));
+        }
+        Key::F(1) => {
+            app.screen = Screen::ConfigScreen;
+            *config_screen = Some(ConfigScreen::new(app.config.clone()));
+        }
+        Key::Char('q') | Key::Esc => {
+            app.should_quit = true;
+        }
+        _ => {}
+    }
+}
+
+fn handle_config_key(key: Key, app: &mut App, cs: &mut ConfigScreen) {
+    match key {
+        Key::Up => cs.previous(),
+        Key::Down => cs.next(),
+        Key::Enter => cs.toggle_edit(),
+        Key::Char(c) => cs.insert_char(c),
+        Key::Backspace => cs.delete_char(),
+        Key::Ctrl('s') => {
+            cs.apply_config();
+            app.config = cs.config.clone();
+        }
+        Key::Esc => {
+            app.screen = Screen::SelectMode;
+        }
+        _ => {}
+    }
+}
+
+async fn handle_research_key(
+    key: Key,
+    app: &mut App,
+    rs: &mut ResearchSessionScreen,
+    runner: &mut agent::AgentRunner,
+) {
+    match key {
+        Key::Up => rs.scroll_up(),
+        Key::Down => rs.scroll_down(),
+        Key::Left => rs.cursor_left(),
+        Key::Right => rs.cursor_right(),
+        Key::Char(c) => rs.insert_char(c),
+        Key::Backspace => rs.delete_char(),
+        Key::Enter => {
+            if !rs.is_running {
+                let prompt = rs.get_prompt();
+                if !prompt.is_empty() {
+                    rs.is_running = true;
+                    rs.status_text = "Running...".to_string();
+                    let mode = app.selected_mode.clone().unwrap_or(ResearchMode::General);
+                    let message_tx = rs.agent_tx.clone().unwrap();
+                    runner
+                        .send_command(AgentCommand::Start {
+                            mode,
+                            prompt,
+                            system_prompt: None,
+                            message_tx,
+                        })
+                        .await;
+                }
+            }
+        }
+        Key::Esc => {
+            app.screen = Screen::SelectMode;
+            runner.send_command(AgentCommand::Cancel).await;
+            *rs = ResearchSessionScreen::new(rs.mode.clone());
+        }
+        Key::F(1) => {
+            app.screen = Screen::ConfigScreen;
+        }
+        _ => {}
+    }
+}
