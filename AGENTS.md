@@ -301,9 +301,9 @@ theme = "default"
 
 #### Competitive Analysis
 - Agent name: "Competitive Intelligence Analyst"
-- Flow: Plan-and-Execute
+- Flow: Custom competitive flow with structured ComparisonTable output
 - MCP: Crawlberg
-- Structured output: `ComparisonTable { competitors, dimensions, ratings, summary }`
+- Structured output: `ComparisonTable { competitors, dimensions, ratings, summary }` — formal Rust struct with serde JSON validation
 - max_iterations: 15
 
 #### Custom / Freeform
