@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use ratatui::{
     buffer::Buffer,
     layout::{Constraint, Direction, Layout, Rect},
@@ -8,6 +9,7 @@ use ratatui::{
 use tokio::sync::mpsc;
 
 use crate::agent::types::{AgentMessage, ResearchMode};
+use crate::tui::widgets::context_view::ContextView;
 use crate::tui::widgets::input_field::InputField;
 use crate::tui::widgets::markdown::render_markdown;
 use crate::tui::widgets::output_pane::{OutputPane, wrapped_content_height};
@@ -30,7 +32,6 @@ pub struct ResearchSessionScreen {
     pub agent_rx: Option<mpsc::Receiver<AgentMessage>>,
     output_viewport_height: usize,
     output_viewport_width: usize,
-    empty_history: Vec<Line<'static>>,
     empty_output: Vec<Line<'static>>,
     /// Number of lines to scroll per arrow key press.
     scroll_step: usize,
@@ -49,6 +50,8 @@ pub struct ResearchSessionScreen {
     pub history_tokens: usize,
     /// Maximum context window size (from ContextInfo / num_ctx).
     pub max_context: u32,
+    /// Token count per message role (e.g. "system", "user", "assistant", "tool").
+    pub role_breakdown: BTreeMap<String, usize>,
 }
 
 impl ResearchSessionScreen {
@@ -70,10 +73,6 @@ impl ResearchSessionScreen {
             agent_rx: None,
             output_viewport_height: 0,
             output_viewport_width: 0,
-            empty_history: vec![Line::from(Span::styled(
-                " No prompts yet",
-                Style::default().fg(Color::DarkGray).italic(),
-            ))],
             empty_output: vec![Line::from(Span::styled(
                 " Output will appear here",
                 Style::default().fg(Color::DarkGray).italic(),
@@ -85,6 +84,7 @@ impl ResearchSessionScreen {
             last_completion_tokens: 0,
             history_tokens: 0,
             max_context: 0,
+            role_breakdown: BTreeMap::new(),
             scroll_step,
         }
     }
@@ -123,9 +123,11 @@ impl ResearchSessionScreen {
             AgentMessage::ContextInfo {
                 history_tokens,
                 max_context,
+                role_breakdown,
             } => {
                 self.history_tokens = history_tokens;
                 self.max_context = max_context;
+                self.role_breakdown = role_breakdown;
             }
             AgentMessage::StepStarted {
                 step_number,
@@ -630,52 +632,15 @@ impl Widget for &mut ResearchSessionScreen {
             main_chunks[0].height.saturating_sub(2) as usize,
         );
 
-        let history_lines: Vec<Line> = self
-            .prompt_history
-            .iter()
-            .enumerate()
-            .map(|(i, p)| {
-                let num = i + 1;
-                let icon = if num == self.prompt_history.len() {
-                    "▶"
-                } else {
-                    "●"
-                };
-                Line::from(vec![
-                    Span::styled(
-                        format!(" {:>2} ", num),
-                        Style::default().fg(Color::DarkGray),
-                    ),
-                    Span::styled(
-                        format!("{} ", icon),
-                        Style::default().fg(if num == self.prompt_history.len() {
-                            Color::Green
-                        } else {
-                            Color::Blue
-                        }),
-                    ),
-                    Span::styled(
-                        p.clone(),
-                        Style::default().fg(if num == self.prompt_history.len() {
-                            Color::White
-                        } else {
-                            Color::Rgb(180, 180, 200)
-                        }),
-                    ),
-                ])
-            })
-            .collect();
-
-        let history_pane = OutputPane {
-            content: if history_lines.is_empty() {
-                &self.empty_history
-            } else {
-                &history_lines
-            },
-            scroll_offset: 0,
-            title: " ⏳ History ",
+        let context_view = ContextView {
+            prompt_history: &self.prompt_history,
+            history_tokens: self.history_tokens,
+            max_context: self.max_context,
+            steps_completed: self.steps_completed,
+            is_running: self.is_running,
+            role_breakdown: &self.role_breakdown,
         };
-        history_pane.render(main_chunks[1], buf);
+        context_view.render(main_chunks[1], buf);
 
         let output_pane = OutputPane {
             content: if self.output_lines.is_empty() {

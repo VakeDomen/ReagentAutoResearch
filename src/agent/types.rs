@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
@@ -93,6 +94,8 @@ pub enum AgentMessage {
         history_tokens: usize,
         /// Maximum context window size (num_ctx).
         max_context: u32,
+        /// Approximate token count per message role (e.g. "system", "user", "assistant", "tool").
+        role_breakdown: BTreeMap<String, usize>,
     },
 }
 

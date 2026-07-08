@@ -260,6 +260,8 @@ pub fn spawn_notification_forwarder(
         let max_context = num_ctx.unwrap_or(0);
         let mut current_prompt_estimate: usize = 0;
         let mut completion_tokens_at_prompt_start: u64 = 0;
+        // Role breakdown from the last ChatRequest
+        let mut last_role_breakdown: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
 
         while let Some(notification) = notification_rx.recv().await {
             match notification.content {
@@ -286,6 +288,7 @@ pub fn spawn_notification_forwarder(
                                 as usize,
                         ),
                         max_context,
+                        role_breakdown: last_role_breakdown.clone(),
                     };
                     if message_tx.send(context_msg).await.is_err() {
                         break;
@@ -324,6 +327,8 @@ pub fn spawn_notification_forwarder(
                     step_counter += 1;
                     current_prompt_estimate = estimate_prompt_tokens(&request);
                     completion_tokens_at_prompt_start = total_output_tokens;
+                    // Compute role breakdown from the messages
+                    last_role_breakdown = estimate_role_breakdown(&request.messages);
                     let msg = AgentMessage::StepStarted {
                         step_number: step_counter,
                         description: "Processing prompt...".to_string(),
@@ -334,6 +339,7 @@ pub fn spawn_notification_forwarder(
                     let context_msg = AgentMessage::ContextInfo {
                         history_tokens: current_prompt_estimate,
                         max_context,
+                        role_breakdown: last_role_breakdown.clone(),
                     };
                     if message_tx.send(context_msg).await.is_err() {
                         break;
@@ -374,6 +380,7 @@ pub fn spawn_notification_forwarder(
                         history_tokens: (prompt_tokens as usize)
                             .saturating_add(completion_tokens as usize),
                         max_context,
+                        role_breakdown: last_role_breakdown.clone(),
                     };
                     if message_tx.send(ctx_msg).await.is_err() {
                         break;
@@ -394,6 +401,21 @@ pub fn spawn_notification_forwarder(
 fn estimate_prompt_tokens(request: &reagent_rs::ChatRequest) -> usize {
     let text = serde_json::to_string(&request.messages).unwrap_or_default();
     estimate_tokens_from_text(&text)
+}
+
+fn estimate_role_breakdown(messages: &[reagent_rs::Message]) -> std::collections::BTreeMap<String, usize> {
+    use std::collections::BTreeMap;
+    let mut breakdown = BTreeMap::new();
+    for msg in messages {
+        let role = serde_json::to_value(&msg.role)
+            .ok()
+            .and_then(|v| v.as_str().map(String::from))
+            .unwrap_or_else(|| format!("{:?}", msg.role));
+        let content = msg.content.as_deref().unwrap_or("");
+        let tokens = estimate_tokens_from_text(content);
+        *breakdown.entry(role).or_insert(0) += tokens;
+    }
+    breakdown
 }
 
 fn estimate_tokens_from_text(text: &str) -> usize {
