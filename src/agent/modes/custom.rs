@@ -30,7 +30,13 @@ pub async fn run(
     let (mut agent, notification_rx) =
         build_agent_with_final_answer(config, "Custom Agent", &system_prompt, vec![], None).await?;
 
-    spawn_notification_forwarder(notification_rx, message_tx.clone(), Some(config.llm.sampling.num_ctx));
+    agent.max_iterations = Some(usize::MAX);
+
+    spawn_notification_forwarder(
+        notification_rx,
+        message_tx.clone(),
+        Some(config.llm.sampling.num_ctx),
+    );
 
     let response = agent
         .invoke_flow(prompt)

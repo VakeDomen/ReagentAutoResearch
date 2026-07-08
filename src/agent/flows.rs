@@ -78,13 +78,9 @@ fn research_flow(
 async fn research_flow_inner(agent: &mut Agent, prompt: String) -> Result<Message, AgentError> {
     agent.history.push(Message::user(prompt));
 
-    for iteration in 0.. {
-        if let Some(max_iterations) = agent.max_iterations {
-            if iteration > max_iterations {
-                break;
-            }
-        }
+    let max_iter = agent.max_iterations.unwrap_or(usize::MAX);
 
+    for _iteration in 0..max_iter {
         let response = InvocationBuilder::default().invoke_with(agent).await?;
 
         let has_tool_calls = response

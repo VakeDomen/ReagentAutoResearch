@@ -220,7 +220,7 @@ fn handle_mode_select_key(
 
             let (tx, rx) = mpsc::channel(256);
 
-            let mut session = ResearchSessionScreen::new(mode.clone());
+            let mut session = ResearchSessionScreen::new(mode.clone(), app.config.ui.scroll_step);
             session.agent_rx = Some(rx);
             *research_session = Some(session);
             *agent_message_tx = Some(tx);
@@ -297,7 +297,7 @@ async fn handle_research_key(
         Key::Esc => {
             app.screen = Screen::SelectMode;
             runner.send_command(AgentCommand::Cancel).await;
-            *rs = ResearchSessionScreen::new(rs.mode.clone());
+            *rs = ResearchSessionScreen::new(rs.mode.clone(), app.config.ui.scroll_step);
         }
         Key::F(1) => {
             app.previous_screen = Screen::ResearchSession;

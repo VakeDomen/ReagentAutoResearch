@@ -82,7 +82,10 @@ impl Widget for &StatusBar<'_> {
                 Color::DarkGray
             };
             Span::styled(
-                format!(" Context: {}/{} ({}%)", self.history_tokens, self.max_context, pct),
+                format!(
+                    " Context: {}/{} ({}%)",
+                    self.history_tokens, self.max_context, pct
+                ),
                 Style::default().fg(context_color),
             )
         } else if self.history_tokens > 0 {

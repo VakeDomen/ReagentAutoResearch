@@ -5,42 +5,112 @@ use ratatui::{
 
 pub fn render_markdown(text: &str) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
+    let mut in_code_block = false;
+
     for raw_line in text.lines() {
         let trimmed = raw_line.trim();
+        if trimmed.starts_with("```") {
+            in_code_block = !in_code_block;
+            let code_language = trimmed.trim_start_matches("```").trim();
+            let label = if in_code_block {
+                if code_language.is_empty() {
+                    " code ".to_string()
+                } else {
+                    format!(" {} ", code_language)
+                }
+            } else {
+                " end ".to_string()
+            };
+            lines.push(Line::from(Span::styled(
+                format!("┄┄{}{}", label, "┄".repeat(32)),
+                Style::default()
+                    .fg(Color::DarkGray)
+                    .add_modifier(Modifier::ITALIC),
+            )));
+            continue;
+        }
+
+        if in_code_block {
+            lines.push(render_code_line(raw_line));
+            continue;
+        }
+
         if trimmed.is_empty() {
             lines.push(Line::from(""));
             continue;
         }
-        if trimmed.starts_with("### ") {
-            let content = trimmed[4..].to_string();
+
+        if is_diff_header(trimmed) {
             lines.push(Line::from(Span::styled(
-                content,
+                trimmed.to_string(),
                 Style::default()
-                    .fg(Color::Cyan)
+                    .fg(Color::DarkGray)
                     .add_modifier(Modifier::BOLD),
             )));
-        } else if trimmed.starts_with("## ") {
-            let content = trimmed[3..].to_string();
+        } else if trimmed.starts_with("@@") {
             lines.push(Line::from(Span::styled(
-                content,
-                Style::default()
-                    .fg(Color::Yellow)
-                    .add_modifier(Modifier::BOLD),
-            )));
-        } else if trimmed.starts_with("# ") {
-            let content = trimmed[2..].to_string();
-            lines.push(Line::from(Span::styled(
-                content,
+                trimmed.to_string(),
                 Style::default()
                     .fg(Color::Magenta)
                     .add_modifier(Modifier::BOLD),
             )));
+        } else if trimmed.starts_with('+') && !trimmed.starts_with("+++") {
+            lines.push(Line::from(vec![
+                Span::styled(
+                    "+",
+                    Style::default()
+                        .fg(Color::Green)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(trimmed[1..].to_string(), Style::default().fg(Color::Green)),
+            ]));
+        } else if trimmed.starts_with('-') && !trimmed.starts_with("---") {
+            lines.push(Line::from(vec![
+                Span::styled(
+                    "-",
+                    Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(trimmed[1..].to_string(), Style::default().fg(Color::Red)),
+            ]));
+        } else if trimmed.starts_with("### ") {
+            let content = trimmed[4..].to_string();
+            lines.push(section_heading(content, Color::Cyan, "  ▸ "));
+        } else if trimmed.starts_with("## ") {
+            let content = trimmed[3..].to_string();
+            lines.push(section_heading(content, Color::Yellow, " ◆ "));
+        } else if trimmed.starts_with("# ") {
+            let content = trimmed[2..].to_string();
+            lines.push(Line::from(""));
+            lines.push(section_heading(content, Color::Magenta, "▣ "));
         } else if trimmed.starts_with("- ") || trimmed.starts_with("* ") {
             let content = trimmed[2..].to_string();
             lines.push(Line::from(vec![
-                Span::styled(" • ", Style::default().fg(Color::DarkGray)),
+                Span::styled("  • ", Style::default().fg(Color::Cyan)),
                 Span::raw(content),
             ]));
+        } else if let Some((number, content)) = parse_numbered_item(trimmed) {
+            lines.push(Line::from(vec![
+                Span::styled(
+                    format!(" {:>2}. ", number),
+                    Style::default().fg(Color::Cyan),
+                ),
+                Span::raw(content.to_string()),
+            ]));
+        } else if trimmed.starts_with("> ") {
+            lines.push(Line::from(vec![
+                Span::styled("  │ ", Style::default().fg(Color::DarkGray)),
+                Span::styled(
+                    trimmed.trim_start_matches("> ").to_string(),
+                    Style::default()
+                        .fg(Color::Gray)
+                        .add_modifier(Modifier::ITALIC),
+                ),
+            ]));
+        } else if trimmed.starts_with('|') && trimmed.ends_with('|') {
+            lines.push(Line::from(Span::styled(
+                trimmed.to_string(),
+                Style::default().fg(Color::Blue),
+            )));
         } else if trimmed.starts_with("**") && trimmed.ends_with("**") {
             let content = trimmed[2..trimmed.len() - 2].to_string();
             lines.push(Line::from(Span::styled(
@@ -62,6 +132,43 @@ pub fn render_markdown(text: &str) -> Vec<Line<'static>> {
         }
     }
     lines
+}
+
+fn section_heading(content: String, color: Color, prefix: &'static str) -> Line<'static> {
+    Line::from(vec![
+        Span::styled(
+            prefix,
+            Style::default().fg(color).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            content,
+            Style::default().fg(color).add_modifier(Modifier::BOLD),
+        ),
+    ])
+}
+
+fn render_code_line(raw_line: &str) -> Line<'static> {
+    Line::from(vec![
+        Span::styled("  │ ", Style::default().fg(Color::DarkGray)),
+        Span::styled(
+            raw_line.to_string(),
+            Style::default().fg(Color::Green).bg(Color::Rgb(18, 24, 22)),
+        ),
+    ])
+}
+
+fn is_diff_header(line: &str) -> bool {
+    line.starts_with("--- ") || line.starts_with("+++ ") || line.starts_with("diff --git ")
+}
+
+fn parse_numbered_item(line: &str) -> Option<(&str, &str)> {
+    let dot = line.find(". ")?;
+    let number = &line[..dot];
+    if number.chars().all(|c| c.is_ascii_digit()) {
+        Some((number, &line[dot + 2..]))
+    } else {
+        None
+    }
 }
 
 fn parse_inline_markdown(text: &str) -> Vec<Span<'static>> {
@@ -108,4 +215,34 @@ fn parse_inline_markdown(text: &str) -> Vec<Span<'static>> {
         }
     }
     spans
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line_text(line: &Line<'_>) -> String {
+        line.spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect()
+    }
+
+    #[test]
+    fn renders_diff_additions_and_deletions() {
+        let lines = render_markdown("--- a/file\n+++ b/file\n@@ -1,1 +1,1 @@\n-old\n+new");
+        let rendered = lines.iter().map(line_text).collect::<Vec<_>>();
+
+        assert!(rendered.iter().any(|line| line == "-old"));
+        assert!(rendered.iter().any(|line| line == "+new"));
+    }
+
+    #[test]
+    fn renders_fenced_code_blocks() {
+        let lines = render_markdown("```rust\nfn main() {}\n```");
+        let rendered = lines.iter().map(line_text).collect::<Vec<_>>();
+
+        assert!(rendered.iter().any(|line| line.contains("rust")));
+        assert!(rendered.iter().any(|line| line.contains("fn main()")));
+    }
 }

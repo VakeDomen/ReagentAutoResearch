@@ -32,6 +32,8 @@ pub struct ResearchSessionScreen {
     output_viewport_width: usize,
     empty_history: Vec<Line<'static>>,
     empty_output: Vec<Line<'static>>,
+    /// Number of lines to scroll per arrow key press.
+    scroll_step: usize,
     // --- Token and context tracking ---
     /// Running total of output tokens (from TokenCounted messages).
     pub total_output_tokens: u64,
@@ -50,7 +52,7 @@ pub struct ResearchSessionScreen {
 }
 
 impl ResearchSessionScreen {
-    pub fn new(mode: ResearchMode) -> Self {
+    pub fn new(mode: ResearchMode, scroll_step: usize) -> Self {
         Self {
             mode,
             prompt_history: Vec::new(),
@@ -83,6 +85,7 @@ impl ResearchSessionScreen {
             last_completion_tokens: 0,
             history_tokens: 0,
             max_context: 0,
+            scroll_step,
         }
     }
 
@@ -149,21 +152,10 @@ impl ResearchSessionScreen {
                 )));
             }
             AgentMessage::ToolCalled { tool_name, args } => {
-                let args_str = serde_json::to_string(&args).unwrap_or_default();
-                let truncated = truncate_chars(&args_str, 200);
-                self.push_output_line(Line::from(Span::styled(
-                    format!("[TOOL] {} with {}", tool_name, truncated),
-                    Style::default()
-                        .fg(Color::Cyan)
-                        .add_modifier(ratatui::style::Modifier::BOLD),
-                )));
+                self.push_tool_call(&tool_name, &args);
             }
             AgentMessage::ToolResult { tool_name, result } => {
-                let truncated = truncate_chars(&sanitize_terminal_text(&result), 100);
-                self.push_output_line(Line::from(Span::styled(
-                    format!("[RESULT] {} returned: {}", tool_name, truncated),
-                    Style::default().fg(Color::DarkGray),
-                )));
+                self.push_tool_result(&tool_name, &result);
             }
             AgentMessage::Completed { response } => {
                 if !self.output_buffer.is_empty() {
@@ -212,6 +204,79 @@ impl ResearchSessionScreen {
             } else if self.scroll_offset > 0 {
                 self.scroll_offset = self.scroll_offset.saturating_sub(1);
             }
+        }
+    }
+
+    fn push_output_lines(&mut self, lines: Vec<Line<'static>>) {
+        for line in lines {
+            self.push_output_line(line);
+        }
+    }
+
+    fn push_tool_call(&mut self, tool_name: &str, args: &serde_json::Value) {
+        self.push_output_line(Line::from(vec![
+            Span::styled("╭─ ", Style::default().fg(Color::Cyan)),
+            Span::styled(
+                "Tool ",
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(ratatui::style::Modifier::BOLD),
+            ),
+            Span::styled(
+                tool_name.to_string(),
+                Style::default()
+                    .fg(Color::White)
+                    .add_modifier(ratatui::style::Modifier::BOLD),
+            ),
+        ]));
+
+        let pretty_args = serde_json::to_string_pretty(args).unwrap_or_else(|_| args.to_string());
+        for line in pretty_args.lines().take(12) {
+            self.push_output_line(Line::from(vec![
+                Span::styled("│  ", Style::default().fg(Color::Cyan)),
+                Span::styled(line.to_string(), Style::default().fg(Color::DarkGray)),
+            ]));
+        }
+        if pretty_args.lines().count() > 12 {
+            self.push_output_line(Line::from(vec![
+                Span::styled("│  ", Style::default().fg(Color::Cyan)),
+                Span::styled(
+                    "… arguments truncated",
+                    Style::default().fg(Color::DarkGray),
+                ),
+            ]));
+        }
+    }
+
+    fn push_tool_result(&mut self, tool_name: &str, result: &str) {
+        let result = sanitize_terminal_text(result);
+        self.push_output_line(Line::from(vec![
+            Span::styled("╰─ ", Style::default().fg(Color::Green)),
+            Span::styled(
+                "Result ",
+                Style::default()
+                    .fg(Color::Green)
+                    .add_modifier(ratatui::style::Modifier::BOLD),
+            ),
+            Span::styled(
+                tool_name.to_string(),
+                Style::default()
+                    .fg(Color::White)
+                    .add_modifier(ratatui::style::Modifier::BOLD),
+            ),
+        ]));
+
+        let rendered = render_markdown(&result);
+        let total = rendered.len();
+        let limit = 500usize;
+        self.push_output_lines(rendered.into_iter().take(limit).collect());
+        if total > limit {
+            self.push_output_line(Line::from(Span::styled(
+                format!("… result truncated after {limit} rendered lines"),
+                Style::default()
+                    .fg(Color::DarkGray)
+                    .add_modifier(ratatui::style::Modifier::ITALIC),
+            )));
         }
     }
 
@@ -288,11 +353,11 @@ impl ResearchSessionScreen {
 
     pub fn scroll_up(&mut self) {
         self.auto_scroll = false;
-        self.scroll_offset = self.scroll_offset.saturating_sub(1);
+        self.scroll_offset = self.scroll_offset.saturating_sub(self.scroll_step);
     }
 
     pub fn scroll_down(&mut self) {
-        self.scroll_offset = self.scroll_offset.saturating_add(1);
+        self.scroll_offset = self.scroll_offset.saturating_add(self.scroll_step);
         self.clamp_scroll();
         self.auto_scroll = self.scroll_offset == self.max_scroll_offset();
     }
@@ -312,16 +377,6 @@ impl ResearchSessionScreen {
 
     pub fn tick(&mut self) {
         self.tick = self.tick.wrapping_add(1);
-    }
-}
-
-fn truncate_chars(text: &str, max_chars: usize) -> String {
-    let mut chars = text.chars();
-    let truncated: String = chars.by_ref().take(max_chars).collect();
-    if chars.next().is_some() {
-        format!("{truncated}...")
-    } else {
-        truncated
     }
 }
 
@@ -434,7 +489,7 @@ mod tests {
 
     #[test]
     fn input_cursor_moves_and_deletes_by_utf8_character() {
-        let mut screen = ResearchSessionScreen::new(ResearchMode::General);
+        let mut screen = ResearchSessionScreen::new(ResearchMode::General, 1);
 
         screen.insert_char('a');
         screen.insert_char('é');
@@ -452,8 +507,8 @@ mod tests {
     }
 
     #[test]
-    fn message_truncation_does_not_split_utf8() {
-        let mut screen = ResearchSessionScreen::new(ResearchMode::General);
+    fn tool_result_preserves_full_utf8_content() {
+        let mut screen = ResearchSessionScreen::new(ResearchMode::General, 1);
         let text = "é".repeat(150);
 
         screen.handle_message(AgentMessage::ToolResult {
@@ -461,12 +516,19 @@ mod tests {
             result: text,
         });
 
-        assert_eq!(screen.output_lines.len(), 1);
+        assert!(screen.output_lines.len() >= 2);
+        let rendered = screen
+            .output_lines
+            .iter()
+            .flat_map(|line| line.spans.iter())
+            .map(|span| span.content.as_ref())
+            .collect::<String>();
+        assert!(rendered.contains(&"é".repeat(150)));
     }
 
     #[test]
     fn input_is_not_mutated_while_running() {
-        let mut screen = ResearchSessionScreen::new(ResearchMode::General);
+        let mut screen = ResearchSessionScreen::new(ResearchMode::General, 1);
         screen.input_buffer = "question".to_string();
         screen.input_cursor = screen.input_buffer.len();
         screen.is_running = true;
@@ -481,7 +543,7 @@ mod tests {
 
     #[test]
     fn streamed_output_strips_ansi_and_control_sequences() {
-        let mut screen = ResearchSessionScreen::new(ResearchMode::General);
+        let mut screen = ResearchSessionScreen::new(ResearchMode::General, 1);
 
         screen.handle_message(AgentMessage::OutputChunk {
             text: "\x1b[31mred\x1b[0m\x08\n".to_string(),
@@ -493,7 +555,7 @@ mod tests {
 
     #[test]
     fn auto_scroll_targets_first_line_of_bottom_viewport() {
-        let mut screen = ResearchSessionScreen::new(ResearchMode::General);
+        let mut screen = ResearchSessionScreen::new(ResearchMode::General, 1);
         screen.set_output_viewport(80, 4);
 
         for idx in 0..10 {
@@ -505,7 +567,7 @@ mod tests {
 
     #[test]
     fn auto_scroll_bottom_accounts_for_wrapped_rows() {
-        let mut screen = ResearchSessionScreen::new(ResearchMode::General);
+        let mut screen = ResearchSessionScreen::new(ResearchMode::General, 1);
         screen.set_output_viewport(10, 3);
 
         screen.push_output_line(Line::from("a".repeat(50)));
@@ -515,7 +577,7 @@ mod tests {
 
     #[test]
     fn scrolling_down_to_bottom_reenables_auto_scroll() {
-        let mut screen = ResearchSessionScreen::new(ResearchMode::General);
+        let mut screen = ResearchSessionScreen::new(ResearchMode::General, 1);
         screen.set_output_viewport(80, 3);
 
         for idx in 0..5 {

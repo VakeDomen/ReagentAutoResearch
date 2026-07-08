@@ -25,6 +25,7 @@ impl Default for AppConfig {
             },
             ui: UiConfig {
                 theme: "default".to_string(),
+                scroll_step: default_scroll_step(),
             },
         }
     }
@@ -134,4 +135,13 @@ impl CrawlbergConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UiConfig {
     pub theme: String,
+    /// Number of lines to scroll per arrow key press (default: 3).
+    /// Higher values = faster scrolling (more sensitive).
+    /// Lower values = slower scrolling (less sensitive).
+    #[serde(default = "default_scroll_step")]
+    pub scroll_step: usize,
+}
+
+const fn default_scroll_step() -> usize {
+    3
 }

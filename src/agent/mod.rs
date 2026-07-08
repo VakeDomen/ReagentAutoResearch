@@ -258,6 +258,8 @@ pub fn spawn_notification_forwarder(
         let mut total_prompt_tokens: u64 = 0;
         let mut total_completion_tokens: u64 = 0;
         let max_context = num_ctx.unwrap_or(0);
+        let mut current_prompt_estimate: usize = 0;
+        let mut completion_tokens_at_prompt_start: u64 = 0;
 
         while let Some(notification) = notification_rx.recv().await {
             match notification.content {
@@ -276,6 +278,16 @@ pub fn spawn_notification_forwarder(
                         total_output_tokens,
                     };
                     if message_tx.send(count_msg).await.is_err() {
+                        break;
+                    }
+                    let context_msg = AgentMessage::ContextInfo {
+                        history_tokens: current_prompt_estimate.saturating_add(
+                            total_output_tokens.saturating_sub(completion_tokens_at_prompt_start)
+                                as usize,
+                        ),
+                        max_context,
+                    };
+                    if message_tx.send(context_msg).await.is_err() {
                         break;
                     }
                 }
@@ -308,8 +320,10 @@ pub fn spawn_notification_forwarder(
                         break;
                     }
                 }
-                reagent_rs::NotificationContent::PromptRequest(_) => {
+                reagent_rs::NotificationContent::PromptRequest(request) => {
                     step_counter += 1;
+                    current_prompt_estimate = estimate_prompt_tokens(&request);
+                    completion_tokens_at_prompt_start = total_output_tokens;
                     let msg = AgentMessage::StepStarted {
                         step_number: step_counter,
                         description: "Processing prompt...".to_string(),
@@ -317,11 +331,23 @@ pub fn spawn_notification_forwarder(
                     if message_tx.send(msg).await.is_err() {
                         break;
                     }
+                    let context_msg = AgentMessage::ContextInfo {
+                        history_tokens: current_prompt_estimate,
+                        max_context,
+                    };
+                    if message_tx.send(context_msg).await.is_err() {
+                        break;
+                    }
                 }
                 reagent_rs::NotificationContent::PromptSuccessResult(response) => {
                     // Extract usage info from the response if available
-                    let prompt_tokens = response.prompt_eval_count.unwrap_or(0);
-                    let completion_tokens = response.eval_count.unwrap_or(0);
+                    let prompt_tokens = response
+                        .prompt_eval_count
+                        .unwrap_or(current_prompt_estimate as u32);
+                    let streamed_completion = total_output_tokens
+                        .saturating_sub(completion_tokens_at_prompt_start)
+                        .min(u32::MAX as u64) as u32;
+                    let completion_tokens = response.eval_count.unwrap_or(streamed_completion);
                     total_prompt_tokens += prompt_tokens as u64;
                     total_completion_tokens += completion_tokens as u64;
 
@@ -344,12 +370,9 @@ pub fn spawn_notification_forwarder(
                         break;
                     }
 
-                    // Send context info using the latest prompt_tokens as history estimate.
-                    // prompt_eval_count from Ollama represents the total prompt tokens for this
-                    // request (including all conversation history), so it's a good estimate of
-                    // current context usage.
                     let ctx_msg = AgentMessage::ContextInfo {
-                        history_tokens: prompt_tokens as usize,
+                        history_tokens: (prompt_tokens as usize)
+                            .saturating_add(completion_tokens as usize),
                         max_context,
                     };
                     if message_tx.send(ctx_msg).await.is_err() {
@@ -366,4 +389,30 @@ pub fn spawn_notification_forwarder(
             };
         }
     });
+}
+
+fn estimate_prompt_tokens(request: &reagent_rs::ChatRequest) -> usize {
+    let text = serde_json::to_string(&request.messages).unwrap_or_default();
+    estimate_tokens_from_text(&text)
+}
+
+fn estimate_tokens_from_text(text: &str) -> usize {
+    let wordish = text.split_whitespace().count();
+    let char_estimate = text.chars().count().div_ceil(4);
+    wordish.max(char_estimate).max(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::estimate_tokens_from_text;
+
+    #[test]
+    fn token_estimate_is_nonzero_for_text() {
+        assert!(estimate_tokens_from_text("hello world") > 0);
+    }
+
+    #[test]
+    fn token_estimate_scales_with_text_size() {
+        assert!(estimate_tokens_from_text(&"a ".repeat(100)) > estimate_tokens_from_text("a"));
+    }
 }

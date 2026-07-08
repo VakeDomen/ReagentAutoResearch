@@ -95,9 +95,13 @@ pub async fn run(
     .await?;
 
     // No max_iterations limit — loops run unbounded until final_answer is called or no tool calls remain.
-    agent.max_iterations = None;
+    agent.max_iterations = Some(usize::MAX);
 
-    spawn_notification_forwarder(notification_rx, message_tx.clone(), Some(config.llm.sampling.num_ctx));
+    spawn_notification_forwarder(
+        notification_rx,
+        message_tx.clone(),
+        Some(config.llm.sampling.num_ctx),
+    );
 
     let response = agent
         .invoke_flow(prompt)
@@ -116,13 +120,9 @@ fn competitive_flow(
 async fn competitive_flow_inner(agent: &mut Agent, prompt: String) -> Result<Message, AgentError> {
     agent.history.push(Message::user(prompt));
 
-    for iteration in 0.. {
-        if let Some(max_iterations) = agent.max_iterations {
-            if iteration > max_iterations {
-                break;
-            }
-        }
+    let max_iter = agent.max_iterations.unwrap_or(usize::MAX);
 
+    for _iteration in 0..max_iter {
         let response = InvocationBuilder::default().invoke_with(agent).await?;
 
         let has_tool_calls = response
