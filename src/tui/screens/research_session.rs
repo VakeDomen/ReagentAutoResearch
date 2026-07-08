@@ -631,8 +631,11 @@ impl Widget for &mut ResearchSessionScreen {
             .direction(Direction::Horizontal)
             .constraints([Constraint::Percentage(70), Constraint::Percentage(30)])
             .split(chunks[1]);
+        // Account for block borders (2) and potential scrollbar column (1)
+        // so that wrapped_content_height matches what OutputPane::render computes
+        // when a scrollbar is present.
         self.set_output_viewport(
-            main_chunks[0].width.saturating_sub(2) as usize,
+            main_chunks[0].width.saturating_sub(3) as usize,
             main_chunks[0].height.saturating_sub(2) as usize,
         );
 
