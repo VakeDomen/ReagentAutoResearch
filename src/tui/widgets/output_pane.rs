@@ -41,7 +41,7 @@ impl Widget for &OutputPane<'_> {
             .scroll((self.scroll_offset as u16, 0));
         paragraph.render(block_area, buf);
 
-        if show_scrollbar && self.content.len() > visible_height && visible_height > 0 {
+        if show_scrollbar && visible_height > 0 {
             let scrollbar_area = Rect::new(
                 block_area.right(),
                 area.y,
@@ -56,8 +56,7 @@ impl Widget for &OutputPane<'_> {
                 .thumb_style(Style::default().fg(Color::Cyan));
 
             let total = self.content.len().saturating_sub(visible_height);
-            let clamped_offset = self.scroll_offset.min(self.content.len().saturating_sub(1));
-            let pos = clamped_offset.min(total);
+            let pos = self.scroll_offset.min(total);
             let mut scrollbar_state = ScrollbarState::new(total).position(pos);
             scrollbar.render(scrollbar_area, buf, &mut scrollbar_state);
         }

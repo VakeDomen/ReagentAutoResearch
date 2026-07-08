@@ -198,16 +198,14 @@ impl ResearchSessionScreen {
 
     pub fn scroll_up(&mut self) {
         self.auto_scroll = false;
-        self.scroll_offset = self.scroll_offset.saturating_sub(3);
+        self.scroll_offset = self.scroll_offset.saturating_sub(1);
     }
 
     pub fn scroll_down(&mut self) {
-        let max_offset = self.output_lines.len().saturating_sub(1);
-        let new_offset = self.scroll_offset.saturating_add(3).min(max_offset);
-        if new_offset >= max_offset {
-            self.auto_scroll = true;
+        self.scroll_offset = self.scroll_offset.saturating_add(1);
+        if self.auto_scroll {
+            self.auto_scroll = false;
         }
-        self.scroll_offset = new_offset;
     }
 
     pub fn tick(&mut self) {
