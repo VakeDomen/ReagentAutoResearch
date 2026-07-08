@@ -13,7 +13,7 @@ use crossterm::{
 use ratatui::{Terminal, backend::CrosstermBackend};
 use std::time::Duration;
 use tokio::sync::mpsc;
-use tui::app::{App, Screen};
+use tui::app::{App, ExecutionTarget, Screen};
 use tui::event::{Event, EventLoop, Key};
 use tui::screens::config_screen::ConfigScreen;
 use tui::screens::docker_confirm::DockerConfirmScreen;
@@ -230,9 +230,9 @@ fn handle_mode_select_key(
     app: &mut App,
     mode_select: &mut ModeSelectScreen,
     config_screen: &mut Option<ConfigScreen>,
-    research_session: &mut Option<ResearchSessionScreen>,
-    agent_runner: &mut Option<agent::AgentRunner>,
-    agent_message_tx: &mut Option<mpsc::Sender<crate::agent::types::AgentMessage>>,
+    _research_session: &mut Option<ResearchSessionScreen>,
+    _agent_runner: &mut Option<agent::AgentRunner>,
+    _agent_message_tx: &mut Option<mpsc::Sender<crate::agent::types::AgentMessage>>,
     docker_confirm: &mut Option<DockerConfirmScreen>,
 ) {
     match key {
@@ -241,25 +241,11 @@ fn handle_mode_select_key(
         Key::Enter => {
             let mode = mode_select.selected_mode();
 
-            // If DockerSandbox mode, show confirmation first
-            if mode == ResearchMode::DockerSandbox {
-                app.previous_screen = Screen::SelectMode;
-                app.screen = Screen::DockerConfirm;
-                *docker_confirm = Some(DockerConfirmScreen::new());
-                return;
-            }
-
-            app.selected_mode = Some(mode.clone());
-            app.screen = Screen::ResearchSession;
-
-            let (tx, rx) = mpsc::channel(256);
-
-            let mut session = ResearchSessionScreen::new(mode.clone(), app.config.ui.scroll_step);
-            session.agent_rx = Some(rx);
-            *research_session = Some(session);
-            *agent_message_tx = Some(tx);
-
-            *agent_runner = Some(agent::AgentRunner::new(app.config.clone()));
+            // Always show the execution target prompt (sandbox vs host)
+            app.previous_screen = Screen::SelectMode;
+            app.screen = Screen::DockerConfirm;
+            *docker_confirm = Some(DockerConfirmScreen::new());
+            app.selected_mode = Some(mode);
         }
         Key::F(1) => {
             app.previous_screen = app.screen.clone();
@@ -283,21 +269,40 @@ fn handle_docker_confirm_key(
     docker_confirm: &mut Option<DockerConfirmScreen>,
 ) {
     match key {
-        Key::Enter => {
-            // User confirmed — proceed to research session
-            if let Some(dc) = docker_confirm.take() {
-                if dc.confirmed {
-                    // Already confirmed, but proceed anyway
-                }
+        Key::Up | Key::Char('k') => {
+            if let Some(dc) = docker_confirm.as_mut() {
+                dc.previous();
             }
+        }
+        Key::Down | Key::Char('j') => {
+            if let Some(dc) = docker_confirm.as_mut() {
+                dc.next();
+            }
+        }
+        Key::Enter => {
+            let execution_target = if let Some(dc) = docker_confirm.as_mut() {
+                dc.confirm()
+            } else {
+                ExecutionTarget::Host
+            };
+            app.execution_target = Some(execution_target);
             app.docker_confirmed = true;
-            let mode = ResearchMode::DockerSandbox;
-            app.selected_mode = Some(mode.clone());
+
+            let mode = app.selected_mode.clone().unwrap_or(ResearchMode::General);
+
+            // If the user chose Sandbox, override the mode to DockerSandbox
+            let actual_mode = if execution_target == ExecutionTarget::Sandbox {
+                ResearchMode::DockerSandbox
+            } else {
+                mode
+            };
+
+            app.selected_mode = Some(actual_mode.clone());
             app.screen = Screen::ResearchSession;
 
             let (tx, rx) = mpsc::channel(256);
 
-            let mut session = ResearchSessionScreen::new(mode.clone(), app.config.ui.scroll_step);
+            let mut session = ResearchSessionScreen::new(actual_mode.clone(), app.config.ui.scroll_step);
             session.agent_rx = Some(rx);
             *research_session = Some(session);
             *agent_message_tx = Some(tx);
@@ -308,6 +313,7 @@ fn handle_docker_confirm_key(
             // User cancelled — go back to mode select
             app.screen = Screen::SelectMode;
             *docker_confirm = None;
+            app.execution_target = None;
         }
         _ => {}
     }
