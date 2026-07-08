@@ -561,17 +561,47 @@ impl Widget for &mut ResearchSessionScreen {
 
         let main_chunks = Layout::default()
             .direction(Direction::Horizontal)
-            .constraints([Constraint::Percentage(30), Constraint::Percentage(70)])
+            .constraints([Constraint::Percentage(70), Constraint::Percentage(30)])
             .split(chunks[1]);
         self.set_output_viewport(
-            main_chunks[1].width.saturating_sub(3) as usize,
-            main_chunks[1].height.saturating_sub(2) as usize,
+            main_chunks[0].width.saturating_sub(3) as usize,
+            main_chunks[0].height.saturating_sub(2) as usize,
         );
 
         let history_lines: Vec<Line> = self
             .prompt_history
             .iter()
-            .map(|p| Line::from(Span::raw(p.clone())))
+            .enumerate()
+            .map(|(i, p)| {
+                let num = i + 1;
+                let icon = if num == self.prompt_history.len() {
+                    "▶"
+                } else {
+                    "●"
+                };
+                Line::from(vec![
+                    Span::styled(
+                        format!(" {:>2} ", num),
+                        Style::default().fg(Color::DarkGray),
+                    ),
+                    Span::styled(
+                        format!("{} ", icon),
+                        Style::default().fg(if num == self.prompt_history.len() {
+                            Color::Green
+                        } else {
+                            Color::Blue
+                        }),
+                    ),
+                    Span::styled(
+                        p.clone(),
+                        Style::default().fg(if num == self.prompt_history.len() {
+                            Color::White
+                        } else {
+                            Color::Rgb(180, 180, 200)
+                        }),
+                    ),
+                ])
+            })
             .collect();
 
         let history_pane = OutputPane {
@@ -581,9 +611,9 @@ impl Widget for &mut ResearchSessionScreen {
                 &history_lines
             },
             scroll_offset: 0,
-            title: " History ",
+            title: " ⏳ History ",
         };
-        history_pane.render(main_chunks[0], buf);
+        history_pane.render(main_chunks[1], buf);
 
         let output_pane = OutputPane {
             content: if self.output_lines.is_empty() {
@@ -594,7 +624,7 @@ impl Widget for &mut ResearchSessionScreen {
             scroll_offset: self.scroll_offset,
             title: " Agent Output ",
         };
-        output_pane.render(main_chunks[1], buf);
+        output_pane.render(main_chunks[0], buf);
 
         let input = InputField {
             value: if self.is_running {

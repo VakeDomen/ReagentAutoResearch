@@ -344,15 +344,16 @@ pub fn spawn_notification_forwarder(
                         break;
                     }
 
-                    // Send context info using prompt_eval_count as history_tokens estimate
-                    if prompt_tokens > 0 {
-                        let ctx_msg = AgentMessage::ContextInfo {
-                            history_tokens: prompt_tokens as usize,
-                            max_context,
-                        };
-                        if message_tx.send(ctx_msg).await.is_err() {
-                            break;
-                        }
+                    // Send context info using the latest prompt_tokens as history estimate.
+                    // prompt_eval_count from Ollama represents the total prompt tokens for this
+                    // request (including all conversation history), so it's a good estimate of
+                    // current context usage.
+                    let ctx_msg = AgentMessage::ContextInfo {
+                        history_tokens: prompt_tokens as usize,
+                        max_context,
+                    };
+                    if message_tx.send(ctx_msg).await.is_err() {
+                        break;
                     }
                 }
                 reagent_rs::NotificationContent::PromptErrorResult(err) => {

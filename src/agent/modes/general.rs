@@ -47,7 +47,8 @@ pub async fn run(
     )
     .await?;
 
-    agent.max_iterations = Some(10);
+    // No max_iterations limit — loops run unbounded until final_answer is called or no tool calls remain.
+    agent.max_iterations = None;
 
     spawn_notification_forwarder(notification_rx, message_tx.clone(), Some(config.llm.sampling.num_ctx));
 

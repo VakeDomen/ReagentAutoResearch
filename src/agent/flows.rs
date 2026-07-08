@@ -153,7 +153,7 @@ async fn research_flow_inner(agent: &mut Agent, prompt: String) -> Result<Messag
     }
 
     let fallback = Message::assistant(
-        "The research session reached the maximum number of iterations. \
+        "The research session ended unexpectedly. \
          Please review the partial results above.",
     );
     agent.notify_done(true, fallback.content.clone()).await;

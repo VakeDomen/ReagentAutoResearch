@@ -94,7 +94,8 @@ pub async fn run(
     )
     .await?;
 
-    agent.max_iterations = Some(15);
+    // No max_iterations limit — loops run unbounded until final_answer is called or no tool calls remain.
+    agent.max_iterations = None;
 
     spawn_notification_forwarder(notification_rx, message_tx.clone(), Some(config.llm.sampling.num_ctx));
 
@@ -211,7 +212,7 @@ async fn competitive_flow_inner(agent: &mut Agent, prompt: String) -> Result<Mes
     }
 
     let fallback = Message::assistant(
-        "The competitive analysis session reached the maximum number of iterations. \
+        "The competitive analysis session ended unexpectedly. \
          Please review the partial results above.",
     );
     agent.notify_done(true, fallback.content.clone()).await;
