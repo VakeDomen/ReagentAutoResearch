@@ -9,6 +9,7 @@ pub enum ResearchMode {
     Codebase,
     Competitive,
     Custom,
+    DockerSandbox,
 }
 
 impl ResearchMode {
@@ -19,6 +20,7 @@ impl ResearchMode {
             ResearchMode::Codebase => "Codebase Research",
             ResearchMode::Competitive => "Competitive Analysis",
             ResearchMode::Custom => "Custom / Freeform",
+            ResearchMode::DockerSandbox => "Docker Sandbox",
         }
     }
 
@@ -29,6 +31,7 @@ impl ResearchMode {
             ResearchMode::Codebase => "Code analysis with grep, file, git tools",
             ResearchMode::Competitive => "Structured competitor comparison via web",
             ResearchMode::Custom => "Freeform agent with custom system prompt",
+            ResearchMode::DockerSandbox => "Full agent freedom inside Docker container with project dir mounted",
         }
     }
 
@@ -39,6 +42,7 @@ impl ResearchMode {
             ResearchMode::Codebase,
             ResearchMode::Competitive,
             ResearchMode::Custom,
+            ResearchMode::DockerSandbox,
         ]
     }
 }

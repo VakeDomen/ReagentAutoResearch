@@ -16,6 +16,7 @@ use tokio::sync::mpsc;
 use tui::app::{App, Screen};
 use tui::event::{Event, EventLoop, Key};
 use tui::screens::config_screen::ConfigScreen;
+use tui::screens::docker_confirm::DockerConfirmScreen;
 use tui::screens::mode_select::ModeSelectScreen;
 use tui::screens::research_session::ResearchSessionScreen;
 
@@ -70,6 +71,7 @@ async fn main() -> Result<()> {
     let mut research_session: Option<ResearchSessionScreen> = None;
     let mut agent_runner: Option<agent::AgentRunner> = None;
     let mut agent_message_tx: Option<mpsc::Sender<crate::agent::types::AgentMessage>> = None;
+    let mut docker_confirm: Option<DockerConfirmScreen> = None;
 
     let result = run_app(
         &mut terminal,
@@ -80,6 +82,7 @@ async fn main() -> Result<()> {
         &mut research_session,
         &mut agent_runner,
         &mut agent_message_tx,
+        &mut docker_confirm,
     )
     .await;
 
@@ -108,6 +111,7 @@ async fn run_app(
     research_session: &mut Option<ResearchSessionScreen>,
     agent_runner: &mut Option<agent::AgentRunner>,
     agent_message_tx: &mut Option<mpsc::Sender<crate::agent::types::AgentMessage>>,
+    docker_confirm: &mut Option<DockerConfirmScreen>,
 ) -> Result<()> {
     loop {
         // Drain agent messages from the session's receiver (non-blocking)
@@ -139,6 +143,14 @@ async fn run_app(
                         f.render_widget(rs, size);
                     }
                 }
+                Screen::DockerConfirm => {
+                    // Render the mode select in background
+                    f.render_widget(&mut *mode_select, size);
+                    // Render confirmation overlay
+                    if let Some(dc) = docker_confirm.as_ref() {
+                        f.render_widget(dc, size);
+                    }
+                }
             }
         })?;
 
@@ -154,6 +166,7 @@ async fn run_app(
                         research_session,
                         agent_runner,
                         agent_message_tx,
+                        docker_confirm,
                     ),
                     Screen::ConfigScreen => {
                         handle_config_key(key, app, config_screen.as_mut().unwrap());
@@ -168,6 +181,17 @@ async fn run_app(
                             config_screen,
                         )
                         .await;
+                    }
+                    Screen::DockerConfirm => {
+                        handle_docker_confirm_key(
+                            key,
+                            app,
+                            mode_select,
+                            research_session,
+                            agent_runner,
+                            agent_message_tx,
+                            docker_confirm,
+                        );
                     }
                 },
                 Event::MouseWheelUp => {
@@ -209,12 +233,22 @@ fn handle_mode_select_key(
     research_session: &mut Option<ResearchSessionScreen>,
     agent_runner: &mut Option<agent::AgentRunner>,
     agent_message_tx: &mut Option<mpsc::Sender<crate::agent::types::AgentMessage>>,
+    docker_confirm: &mut Option<DockerConfirmScreen>,
 ) {
     match key {
         Key::Up | Key::Char('k') => mode_select.previous(),
         Key::Down | Key::Char('j') => mode_select.next(),
         Key::Enter => {
             let mode = mode_select.selected_mode();
+
+            // If DockerSandbox mode, show confirmation first
+            if mode == ResearchMode::DockerSandbox {
+                app.previous_screen = Screen::SelectMode;
+                app.screen = Screen::DockerConfirm;
+                *docker_confirm = Some(DockerConfirmScreen::new());
+                return;
+            }
+
             app.selected_mode = Some(mode.clone());
             app.screen = Screen::ResearchSession;
 
@@ -234,6 +268,46 @@ fn handle_mode_select_key(
         }
         Key::Char('q') | Key::Esc => {
             app.should_quit = true;
+        }
+        _ => {}
+    }
+}
+
+fn handle_docker_confirm_key(
+    key: Key,
+    app: &mut App,
+    _mode_select: &mut ModeSelectScreen,
+    research_session: &mut Option<ResearchSessionScreen>,
+    agent_runner: &mut Option<agent::AgentRunner>,
+    agent_message_tx: &mut Option<mpsc::Sender<crate::agent::types::AgentMessage>>,
+    docker_confirm: &mut Option<DockerConfirmScreen>,
+) {
+    match key {
+        Key::Enter => {
+            // User confirmed — proceed to research session
+            if let Some(dc) = docker_confirm.take() {
+                if dc.confirmed {
+                    // Already confirmed, but proceed anyway
+                }
+            }
+            app.docker_confirmed = true;
+            let mode = ResearchMode::DockerSandbox;
+            app.selected_mode = Some(mode.clone());
+            app.screen = Screen::ResearchSession;
+
+            let (tx, rx) = mpsc::channel(256);
+
+            let mut session = ResearchSessionScreen::new(mode.clone(), app.config.ui.scroll_step);
+            session.agent_rx = Some(rx);
+            *research_session = Some(session);
+            *agent_message_tx = Some(tx);
+
+            *agent_runner = Some(agent::AgentRunner::new(app.config.clone()));
+        }
+        Key::Esc => {
+            // User cancelled — go back to mode select
+            app.screen = Screen::SelectMode;
+            *docker_confirm = None;
         }
         _ => {}
     }

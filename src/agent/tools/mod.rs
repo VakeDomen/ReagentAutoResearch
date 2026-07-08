@@ -2,6 +2,7 @@ pub mod arxiv_search;
 pub mod clean_message;
 pub mod compaction;
 pub mod diff;
+pub mod docker_sandbox;
 pub mod fetch_url;
 pub mod file_reader;
 pub mod git_querier;

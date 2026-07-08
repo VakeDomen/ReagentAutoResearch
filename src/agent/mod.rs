@@ -104,6 +104,9 @@ impl AgentRunner {
             ResearchMode::Custom => {
                 modes::custom::run(config, prompt, system_prompt, message_tx).await
             }
+            ResearchMode::DockerSandbox => {
+                modes::docker::run(config, prompt, message_tx).await
+            }
         }
     }
 

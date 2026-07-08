@@ -6,6 +6,7 @@ pub enum Screen {
     SelectMode,
     ConfigScreen,
     ResearchSession,
+    DockerConfirm,
 }
 
 pub struct App {
@@ -14,6 +15,8 @@ pub struct App {
     pub config: AppConfig,
     pub selected_mode: Option<ResearchMode>,
     pub should_quit: bool,
+    /// Whether the user has confirmed the Docker sandbox warning.
+    pub docker_confirmed: bool,
 }
 
 impl App {
@@ -24,6 +27,7 @@ impl App {
             config,
             selected_mode: None,
             should_quit: false,
+            docker_confirmed: false,
         }
     }
 }
