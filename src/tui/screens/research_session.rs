@@ -477,10 +477,15 @@ fn color_line(line: &str) -> Line<'static> {
             content,
             Style::default().fg(Color::Green).bg(Color::Rgb(30, 30, 30)),
         ))
+    } else if trimmed.starts_with("|") && trimmed.ends_with("|") && trimmed.chars().all(|c| c == ' ' || c == '|' || c == '-' || c == ':') {
+        Line::from(Span::styled(
+            line.to_string(),
+            Style::default().fg(Color::DarkGray),
+        ))
     } else if trimmed.starts_with("|") && trimmed.ends_with("|") {
         Line::from(Span::styled(
             line.to_string(),
-            Style::default().fg(Color::Blue),
+            Style::default().fg(Color::Blue).bg(Color::Rgb(20, 25, 35)),
         ))
     } else if trimmed.chars().all(|c| c == '=' || c == '-' || c == ' ') {
         Line::from(Span::styled(

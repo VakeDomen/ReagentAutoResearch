@@ -106,10 +106,15 @@ pub fn render_markdown(text: &str) -> Vec<Line<'static>> {
                         .add_modifier(Modifier::ITALIC),
                 ),
             ]));
+        } else if trimmed.starts_with('|') && trimmed.ends_with('|') && trimmed.chars().all(|c| c == ' ' || c == '|' || c == '-' || c == ':') {
+            lines.push(Line::from(Span::styled(
+                trimmed.to_string(),
+                Style::default().fg(Color::DarkGray),
+            )));
         } else if trimmed.starts_with('|') && trimmed.ends_with('|') {
             lines.push(Line::from(Span::styled(
                 trimmed.to_string(),
-                Style::default().fg(Color::Blue),
+                Style::default().fg(Color::Blue).bg(Color::Rgb(20, 25, 35)),
             )));
         } else if trimmed.starts_with("**") && trimmed.ends_with("**") {
             let content = trimmed[2..trimmed.len() - 2].to_string();
