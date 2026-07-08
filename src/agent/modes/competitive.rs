@@ -96,7 +96,7 @@ pub async fn run(
 
     agent.max_iterations = Some(15);
 
-    spawn_notification_forwarder(notification_rx, message_tx.clone());
+    spawn_notification_forwarder(notification_rx, message_tx.clone(), Some(config.llm.sampling.num_ctx));
 
     let response = agent
         .invoke_flow(prompt)

@@ -32,6 +32,21 @@ pub struct ResearchSessionScreen {
     output_viewport_width: usize,
     empty_history: Vec<Line<'static>>,
     empty_output: Vec<Line<'static>>,
+    // --- Token and context tracking ---
+    /// Running total of output tokens (from TokenCounted messages).
+    pub total_output_tokens: u64,
+    /// Running total of prompt tokens (from UsageInfo messages).
+    pub total_prompt_tokens: u64,
+    /// Running total of completion tokens (from UsageInfo messages).
+    pub total_completion_tokens: u64,
+    /// Tokens used in the most recent prompt.
+    pub last_prompt_tokens: u32,
+    /// Tokens generated in the most recent completion.
+    pub last_completion_tokens: u32,
+    /// Approximate current history size in tokens (from ContextInfo).
+    pub history_tokens: usize,
+    /// Maximum context window size (from ContextInfo / num_ctx).
+    pub max_context: u32,
 }
 
 impl ResearchSessionScreen {
@@ -61,6 +76,13 @@ impl ResearchSessionScreen {
                 " Output will appear here",
                 Style::default().fg(Color::DarkGray).italic(),
             ))],
+            total_output_tokens: 0,
+            total_prompt_tokens: 0,
+            total_completion_tokens: 0,
+            last_prompt_tokens: 0,
+            last_completion_tokens: 0,
+            history_tokens: 0,
+            max_context: 0,
         }
     }
 
@@ -75,6 +97,32 @@ impl ResearchSessionScreen {
                     self.push_output_line(colored);
                     self.output_buffer = self.output_buffer[pos + 1..].to_string();
                 }
+            }
+            AgentMessage::TokenCounted {
+                total_output_tokens,
+            } => {
+                self.total_output_tokens = total_output_tokens;
+                self.tokens_used = total_output_tokens;
+            }
+            AgentMessage::UsageInfo {
+                prompt_tokens,
+                completion_tokens,
+                total_tokens: _,
+                total_prompt_tokens,
+                total_completion_tokens,
+            } => {
+                self.last_prompt_tokens = prompt_tokens;
+                self.last_completion_tokens = completion_tokens;
+                self.total_prompt_tokens = total_prompt_tokens;
+                self.total_completion_tokens = total_completion_tokens;
+                self.tokens_used = total_prompt_tokens + total_completion_tokens;
+            }
+            AgentMessage::ContextInfo {
+                history_tokens,
+                max_context,
+            } => {
+                self.history_tokens = history_tokens;
+                self.max_context = max_context;
             }
             AgentMessage::StepStarted {
                 step_number,
@@ -575,6 +623,11 @@ impl Widget for &mut ResearchSessionScreen {
             spinning: self.is_running,
             tick: self.tick,
             status_text: &self.status_text,
+            total_output_tokens: self.total_output_tokens,
+            total_prompt_tokens: self.total_prompt_tokens,
+            total_completion_tokens: self.total_completion_tokens,
+            history_tokens: self.history_tokens,
+            max_context: self.max_context,
         };
         status.render(chunks[3], buf);
     }

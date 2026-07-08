@@ -248,61 +248,121 @@ where
 pub fn spawn_notification_forwarder(
     mut notification_rx: mpsc::Receiver<Notification>,
     message_tx: mpsc::Sender<AgentMessage>,
+    num_ctx: Option<u32>,
 ) {
     tokio::spawn(async move {
         let mut last_tool_name: String = String::new();
         let mut step_counter: usize = 0;
+        // Token tracking accumulators
+        let mut total_output_tokens: u64 = 0;
+        let mut total_prompt_tokens: u64 = 0;
+        let mut total_completion_tokens: u64 = 0;
+        let max_context = num_ctx.unwrap_or(0);
 
         while let Some(notification) = notification_rx.recv().await {
-            let msg = match notification.content {
+            match notification.content {
                 reagent_rs::NotificationContent::Done(_success, _response) => {
                     continue;
                 }
                 reagent_rs::NotificationContent::Token(token) => {
                     let text = token.value.replace("\r\n", "\n").replace('\r', "\n");
-                    AgentMessage::OutputChunk { text }
+                    total_output_tokens += 1;
+                    let msg = AgentMessage::OutputChunk { text };
+                    if message_tx.send(msg).await.is_err() {
+                        break;
+                    }
+                    // Also send a lightweight token count update
+                    let count_msg = AgentMessage::TokenCounted {
+                        total_output_tokens,
+                    };
+                    if message_tx.send(count_msg).await.is_err() {
+                        break;
+                    }
                 }
                 reagent_rs::NotificationContent::ToolCallRequest(tc) => {
                     let name = tc.function.name;
                     last_tool_name = name.clone();
-                    AgentMessage::ToolCalled {
+                    let msg = AgentMessage::ToolCalled {
                         tool_name: name,
                         args: tc.function.arguments,
+                    };
+                    if message_tx.send(msg).await.is_err() {
+                        break;
                     }
                 }
                 reagent_rs::NotificationContent::ToolCallSuccessResult(result) => {
-                    AgentMessage::ToolResult {
+                    let msg = AgentMessage::ToolResult {
                         tool_name: last_tool_name.clone(),
                         result,
+                    };
+                    if message_tx.send(msg).await.is_err() {
+                        break;
                     }
                 }
                 reagent_rs::NotificationContent::ToolCallErrorResult(err) => {
-                    AgentMessage::ToolResult {
+                    let msg = AgentMessage::ToolResult {
                         tool_name: last_tool_name.clone(),
                         result: format!("Error: {err}"),
+                    };
+                    if message_tx.send(msg).await.is_err() {
+                        break;
                     }
                 }
                 reagent_rs::NotificationContent::PromptRequest(_) => {
                     step_counter += 1;
-                    AgentMessage::StepStarted {
+                    let msg = AgentMessage::StepStarted {
                         step_number: step_counter,
                         description: "Processing prompt...".to_string(),
+                    };
+                    if message_tx.send(msg).await.is_err() {
+                        break;
                     }
                 }
-                reagent_rs::NotificationContent::PromptSuccessResult(_) => {
-                    AgentMessage::StepCompleted {
+                reagent_rs::NotificationContent::PromptSuccessResult(response) => {
+                    // Extract usage info from the response if available
+                    let prompt_tokens = response.prompt_eval_count.unwrap_or(0);
+                    let completion_tokens = response.eval_count.unwrap_or(0);
+                    total_prompt_tokens += prompt_tokens as u64;
+                    total_completion_tokens += completion_tokens as u64;
+
+                    let msg = AgentMessage::StepCompleted {
                         step_number: step_counter,
                         result_summary: "Prompt processed".to_string(),
+                    };
+                    if message_tx.send(msg).await.is_err() {
+                        break;
+                    }
+
+                    let usage_msg = AgentMessage::UsageInfo {
+                        prompt_tokens,
+                        completion_tokens,
+                        total_tokens: total_prompt_tokens + total_completion_tokens,
+                        total_prompt_tokens,
+                        total_completion_tokens,
+                    };
+                    if message_tx.send(usage_msg).await.is_err() {
+                        break;
+                    }
+
+                    // Send context info using prompt_eval_count as history_tokens estimate
+                    if prompt_tokens > 0 {
+                        let ctx_msg = AgentMessage::ContextInfo {
+                            history_tokens: prompt_tokens as usize,
+                            max_context,
+                        };
+                        if message_tx.send(ctx_msg).await.is_err() {
+                            break;
+                        }
                     }
                 }
                 reagent_rs::NotificationContent::PromptErrorResult(err) => {
-                    AgentMessage::Error { message: err }
+                    let msg = AgentMessage::Error { message: err };
+                    if message_tx.send(msg).await.is_err() {
+                        break;
+                    }
                 }
                 _ => continue,
             };
-            if message_tx.send(msg).await.is_err() {
-                break;
-            }
         }
     });
 }
