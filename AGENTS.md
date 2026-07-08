@@ -84,7 +84,7 @@ When the user requests a durable behavior change, record it here or in the relev
 - `src/config.rs` — LLM provider configuration loading/saving
 - `src/tui/` — ratatui terminal UI (app state machine, screens, widgets, event handling)
 - `src/agent/` — background agent runner and research mode implementations
-- `src/agent/tools/` — local tool implementations (arXiv, grep, file reader, git)
+- `src/agent/tools/` — local tool implementations (arXiv, grep, file reader, git, patch, write)
 - `src/skills/` — reagent-rs skill collections (summarizer, etc.)
 - `scripts/` — repo-owned helper executables used by runtime integrations
 
@@ -176,9 +176,12 @@ reagent-auto-research/
     │   └── tools/
     │       ├── mod.rs
     │       ├── arxiv_search.rs        # Tool: searches arXiv API
-    │       ├── grep_search.rs         # Tool: searches file contents
-    │       ├── file_reader.rs         # Tool: reads file contents
-    │       └── git_querier.rs         # Tool: queries git history
+    │       ├── grep_search.rs         # Tool: searches file contents (context, output_mode)
+    │       ├── file_reader.rs         # Tool: reads file contents (offset, limit, line numbers)
+    │       ├── patch.rs              # Tool: search-and-replace edit with 4-strategy fuzzy matching + undo stack
+    │       ├── write.rs              # Tool: full file overwrite (atomic via temp + rename)
+    │       ├── git_querier.rs         # Tool: queries git history
+    │       └── wrappers.rs           # ToolBuilder wrappers for all tools
     └── skills/
         └── summarizer/
             ├── skill.json
@@ -191,7 +194,7 @@ reagent-auto-research/
 |---|---|---|---|
 | 1 | **General Research** | Custom Plan-and-Execute (Blueprint → Planner → Executor → Replanner → Report) | Crawlberg MCP |
 | 2 | **Scientific Lit. Mining** | 4-phase pipeline: Search → Fetch → Analyze → Synthesize | arXiv API tool, Crawlberg MCP |
-| 3 | **Codebase Research** | Default flow agent with local code tools | grep_search, find_files, read_file, git_log/diff |
+| 3 | **Codebase Research** | Default flow agent with local code tools | grep_search, read_file, patch, write_file, undo_patch, git_log/diff, bash |
 | 4 | **Competitive Analysis** | Plan-and-Execute + structured output (ComparisonTable) | Crawlberg MCP |
 | 5 | **Custom / Freeform** | Default flow (call_tools + reply) | Configurable tools, user-provided system prompt |
 
@@ -292,9 +295,9 @@ theme = "default"
 #### Codebase Research
 - Agent name: "Codebase Analyst"
 - Flow: Default (call_tools + reply)
-- Local tools: `grep_search`, `find_files`, `read_file`, `git_log`, `git_diff`
+- Local tools: `grep_search` (with context/output_mode), `read_file` (with offset/limit/line numbers), `patch` (search-and-replace with fuzzy matching), `write_file` (full overwrite), `undo_patch` (revert last edit), `git_log`, `git_diff`
 - Bash tool via `add_bash()`
-- System prompt: "You are a codebase analysis expert..."
+- System prompt: "You are a codebase analysis and editing expert..."
 
 #### Competitive Analysis
 - Agent name: "Competitive Intelligence Analyst"
@@ -319,7 +322,7 @@ theme = "default"
 | P4: Research Session | `screens/research_session.rs`, `widgets/*` | 3-pane layout, streaming output, text input |
 | P5: General Research | `agent/modes/general.rs` | Plan-and-execute + Crawlberg MCP |
 | P6: Scientific Lit | `agent/modes/scientific.rs`, `tools/arxiv_search.rs` | arXiv search, multi-agent pipeline |
-| P7: Codebase | `agent/modes/codebase.rs`, `tools/grep_search.rs`, `tools/file_reader.rs`, `tools/git_querier.rs` | Code analysis tools |
+| P7: Codebase | `agent/modes/codebase.rs`, `tools/grep_search.rs`, `tools/file_reader.rs`, `tools/patch.rs`, `tools/write.rs`, `tools/git_querier.rs` | Code analysis and editing tools |
 | P8: Competitive | `agent/modes/competitive.rs` | Structured output comparison table |
 | P9: Polish | All files | Error handling, themes, session persistence, keybindings |
 
@@ -331,6 +334,7 @@ theme = "default"
 4. **Crawlberg via `docker run`** — `McpServerType::Stdio("docker run --rm ghcr.io/xberg-io/crawlberg:1.0.3 mcp")`. Docker must be installed.
 5. **Config file auto-created** — `~/.config/reagent-auto-research/config.toml` created on first run with defaults.
 6. **`ratatui::init()`/`restore()`** — not `ratatui::run()`, because we need `#[tokio::main]` for async agent tasks.
+7. **Edit tools (patch, write_file, undo_patch)** — codebase mode only. `patch` uses 4-strategy fuzzy matching (exact → trimmed → whitespace-normalized → indentation-relaxed). Atomic writes via temp + rename. In-memory undo stack (100 entries/file). `write_file` for large changes. No two-phase diff preview — fuzzy matching + bash verification covers it.
 
 ### Risks & Mitigations
 

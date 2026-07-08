@@ -1,9 +1,32 @@
 use std::process::Command;
 
-#[allow(dead_code)]
-pub fn grep_search(pattern: &str, path: &str, include: Option<&str>) -> Result<String, String> {
+pub fn grep_search(
+    pattern: &str,
+    path: &str,
+    include: Option<&str>,
+    context: Option<usize>,
+    output_mode: Option<&str>,
+) -> Result<String, String> {
     let mut cmd = Command::new("rg");
-    cmd.arg("--line-number").arg("--with-filename");
+
+    let mode = output_mode.unwrap_or("content");
+
+    match mode {
+        "files" => {
+            cmd.arg("-l");
+        }
+        "count" => {
+            cmd.arg("-c");
+        }
+        _ => {
+            cmd.arg("--line-number").arg("--with-filename");
+            if let Some(ctx) = context {
+                if ctx > 0 {
+                    cmd.arg("-C").arg(ctx.to_string());
+                }
+            }
+        }
+    }
 
     if let Some(ext) = include {
         cmd.arg("--type-add").arg(format!("filter:*.{ext}"));
