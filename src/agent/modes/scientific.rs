@@ -1,6 +1,7 @@
 use crate::agent::flows::build_agent_with_final_answer;
 use crate::agent::spawn_notification_forwarder;
 use crate::agent::tools::arxiv_tool;
+use crate::agent::tools::fetch_url_tool;
 use crate::agent::tools::path_safety;
 use crate::agent::types::AgentMessage;
 use crate::config::AppConfig;
@@ -44,7 +45,7 @@ pub async fn run(
         config,
         "Scientific Literature Analyst",
         &system_prompt,
-        vec![arxiv_tool()],
+        vec![arxiv_tool(), fetch_url_tool()],
         mcp_servers,
     )
     .await?;

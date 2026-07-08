@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent::flows::final_answer_tool;
 use crate::agent::spawn_notification_forwarder;
+use crate::agent::tools::fetch_url_tool;
 use crate::agent::tools::path_safety;
 use crate::agent::types::AgentMessage;
 use crate::config::AppConfig;
@@ -74,7 +75,7 @@ pub async fn run(
 
     let mcp_servers = config.crawlberg.mcp_server().map(|s| vec![s]);
 
-    let tools = vec![final_answer_tool()];
+    let tools = vec![final_answer_tool(), fetch_url_tool()];
 
     let system_prompt = format!(
         "{}\n\nIMPORTANT: When you have gathered enough information and are ready to provide the \

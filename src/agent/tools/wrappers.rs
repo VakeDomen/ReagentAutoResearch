@@ -3,6 +3,7 @@ use reagent_rs::ToolExecutionError;
 use reagent_rs::tools::ToolBuilder;
 
 use super::arxiv_search;
+use super::fetch_url;
 use super::file_reader;
 use super::git_querier;
 use super::grep_search;
@@ -221,6 +222,37 @@ pub fn undo_patch_tool() -> Tool {
                     ToolExecutionError::ExecutionFailed("missing 'path' argument".into())
                 })?;
                 patch::undo_last_patch(path)
+                    .map_err(|e| ToolExecutionError::ExecutionFailed(e.into()))
+            })
+        })
+        .build()
+        .unwrap()
+}
+
+pub fn fetch_url_tool() -> Tool {
+    ToolBuilder::new()
+        .function_name("fetch_url")
+        .function_description(
+            "Fetch the contents of a URL and return the response body as text. \
+             Useful for scraping web pages, fetching API responses, or downloading \
+             raw text content. Handles redirects (up to 10) and has a 30-second timeout. \
+             Automatically detects binary content and warns accordingly. \
+             Maximum response size is 1 MB by default.",
+        )
+        .add_required_property("url", "string", "The URL to fetch (must include http:// or https://)")
+        .add_property(
+            "max_bytes",
+            "integer",
+            "Maximum response size in bytes (default: 1048576, i.e. 1 MB)",
+        )
+        .executor_fn(|args: serde_json::Value| {
+            Box::pin(async move {
+                let url = args["url"]
+                    .as_str()
+                    .ok_or_else(|| ToolExecutionError::ExecutionFailed("missing 'url' argument".into()))?;
+                let max_bytes = args["max_bytes"].as_u64().map(|n| n as usize);
+                fetch_url::fetch_url(url, max_bytes)
+                    .await
                     .map_err(|e| ToolExecutionError::ExecutionFailed(e.into()))
             })
         })

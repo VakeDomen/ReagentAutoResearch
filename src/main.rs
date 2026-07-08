@@ -173,14 +173,14 @@ async fn run_app(
                 Event::MouseWheelUp => {
                     if app.screen == Screen::ResearchSession {
                         if let Some(rs) = research_session.as_mut() {
-                            rs.scroll_page_up();
+                            rs.scroll_up();
                         }
                     }
                 }
                 Event::MouseWheelDown => {
                     if app.screen == Screen::ResearchSession {
                         if let Some(rs) = research_session.as_mut() {
-                            rs.scroll_page_down();
+                            rs.scroll_down();
                         }
                     }
                 }
