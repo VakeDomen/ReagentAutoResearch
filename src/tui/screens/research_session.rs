@@ -643,6 +643,7 @@ impl Widget for &mut ResearchSessionScreen {
             steps_completed: self.steps_completed,
             is_running: self.is_running,
             role_breakdown: &self.role_breakdown,
+            tool_call_counts: &self.tool_call_counts,
         };
         context_view.render(main_chunks[1], buf);
 
@@ -689,7 +690,6 @@ impl Widget for &mut ResearchSessionScreen {
             total_completion_tokens: self.total_completion_tokens,
             history_tokens: self.history_tokens,
             max_context: self.max_context,
-            tool_call_counts: &self.tool_call_counts,
         };
         status.render(chunks[3], buf);
     }

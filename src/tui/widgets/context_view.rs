@@ -37,6 +37,7 @@ fn role_label(role: &str) -> &str {
 /// Shows:
 /// - A context-window usage bar coloured by message role type
 /// - The conversation structure as a compact tree
+/// - Tool call counts
 pub struct ContextView<'a> {
     /// User prompts in order.
     pub prompt_history: &'a [String],
@@ -50,6 +51,8 @@ pub struct ContextView<'a> {
     pub is_running: bool,
     /// Token count per message role (e.g. "system", "user", "assistant", "tool").
     pub role_breakdown: &'a BTreeMap<String, usize>,
+    /// Count of how many times each tool has been called.
+    pub tool_call_counts: &'a BTreeMap<String, usize>,
 }
 
 impl Widget for &ContextView<'_> {
@@ -306,6 +309,46 @@ impl Widget for &ContextView<'_> {
                 if !is_last && y < max_y {
                     y += 1;
                 }
+            }
+        }
+
+        // --- Tool call counts ---
+        if !self.tool_call_counts.is_empty() && y + 1 < max_y {
+            if y < max_y {
+                // Spacer
+                y += 1;
+            }
+            if y < max_y {
+                let header = Line::from(vec![
+                    Span::raw(" "),
+                    Span::styled(
+                        "Tool Calls",
+                        Style::default()
+                            .fg(Color::Magenta)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                ]);
+                buf.set_line(inner.x, y, &header, width);
+                y += 1;
+            }
+            for (name, count) in self.tool_call_counts.iter() {
+                if y >= max_y {
+                    break;
+                }
+                let line = Line::from(vec![
+                    Span::raw("  "),
+                    Span::styled(
+                        format!("{}", name),
+                        Style::default().fg(Color::White),
+                    ),
+                    Span::raw(": "),
+                    Span::styled(
+                        format!("{}", count),
+                        Style::default().fg(Color::Magenta),
+                    ),
+                ]);
+                buf.set_line(inner.x, y, &line, width);
+                y += 1;
             }
         }
 
