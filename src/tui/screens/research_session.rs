@@ -632,7 +632,7 @@ impl Widget for &mut ResearchSessionScreen {
             .constraints([Constraint::Percentage(70), Constraint::Percentage(30)])
             .split(chunks[1]);
         self.set_output_viewport(
-            main_chunks[0].width.saturating_sub(3) as usize,
+            main_chunks[0].width.saturating_sub(2) as usize,
             main_chunks[0].height.saturating_sub(2) as usize,
         );
 
