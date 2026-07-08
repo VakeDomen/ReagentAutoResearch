@@ -18,8 +18,7 @@ pub async fn run(
         .await
         .ok();
 
-    let system_prompt =
-        "You are a scientific literature analyst. Search arXiv for papers using the search_arxiv tool, \
+    let system_prompt = "You are a scientific literature analyst. Search arXiv for papers using the search_arxiv tool, \
          fetch papers via web scraping if available, analyze each paper, and synthesize findings into a \
          comparative report. When you have the complete analysis, call the `final_answer` tool.";
 
@@ -36,7 +35,9 @@ pub async fn run(
 
     spawn_notification_forwarder(notification_rx, message_tx.clone());
 
-    let response = agent.invoke_flow(prompt).await
+    let response = agent
+        .invoke_flow(prompt)
+        .await
         .map_err(|e| Box::new(e) as Box<dyn std::error::Error + Send>)?;
     Ok(response.content.unwrap_or_default())
 }

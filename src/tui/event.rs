@@ -1,4 +1,4 @@
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEventKind};
 use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -44,9 +44,13 @@ impl From<KeyEvent> for Key {
             KeyCode::Insert => Key::Insert,
             KeyCode::F(n) => Key::F(n),
             KeyCode::Char(c) => {
-                if ke.modifiers.contains(KeyModifiers::CONTROL) && !ke.modifiers.contains(KeyModifiers::ALT) {
+                if ke.modifiers.contains(KeyModifiers::CONTROL)
+                    && !ke.modifiers.contains(KeyModifiers::ALT)
+                {
                     Key::Ctrl(c)
-                } else if ke.modifiers.contains(KeyModifiers::ALT) && !ke.modifiers.contains(KeyModifiers::CONTROL) {
+                } else if ke.modifiers.contains(KeyModifiers::ALT)
+                    && !ke.modifiers.contains(KeyModifiers::CONTROL)
+                {
                     Key::Alt(c)
                 } else {
                     Key::Char(c)
@@ -59,6 +63,8 @@ impl From<KeyEvent> for Key {
 
 pub enum Event {
     Key(Key),
+    MouseWheelUp,
+    MouseWheelDown,
     Tick,
     #[allow(dead_code)]
     Resize(u16, u16),
@@ -79,12 +85,23 @@ impl EventLoop {
                 use futures::StreamExt;
                 if let Some(Ok(event)) = reader.next().await {
                     match event {
-                        crossterm::event::Event::Key(key) => {
+                        crossterm::event::Event::Key(key)
+                            if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) =>
+                        {
                             let _ = tx_clone.send(Event::Key(Key::from(key))).await;
                         }
                         crossterm::event::Event::Resize(w, h) => {
                             let _ = tx_clone.send(Event::Resize(w, h)).await;
                         }
+                        crossterm::event::Event::Mouse(mouse) => match mouse.kind {
+                            MouseEventKind::ScrollUp => {
+                                let _ = tx_clone.send(Event::MouseWheelUp).await;
+                            }
+                            MouseEventKind::ScrollDown => {
+                                let _ = tx_clone.send(Event::MouseWheelDown).await;
+                            }
+                            _ => {}
+                        },
                         _ => {}
                     }
                 }

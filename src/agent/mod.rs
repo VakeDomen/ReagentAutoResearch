@@ -3,17 +3,16 @@ pub mod modes;
 pub mod tools;
 pub mod types;
 
-use std::sync::Arc;
-use reagent_rs::{Agent, AgentBuilder, McpServerType, Notification, Provider, Tool};
 use reagent_rs::flows::FlowFuture;
+use reagent_rs::{Agent, AgentBuilder, McpServerType, Notification, Provider, Tool};
+use std::sync::Arc;
 
 use crate::config::AppConfig;
-use types::{AgentCommand, AgentMessage, ResearchMode};
 use tokio::sync::mpsc;
+use types::{AgentCommand, AgentMessage, ResearchMode};
 
 pub struct AgentRunner {
     pub command_tx: mpsc::Sender<AgentCommand>,
-    current_task: Arc<tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>>,
 }
 
 impl AgentRunner {
@@ -27,16 +26,13 @@ impl AgentRunner {
             Self::run_background(config, command_rx, task_handle).await;
         });
 
-        Self {
-            command_tx,
-            current_task,
-        }
+        Self { command_tx }
     }
 
     async fn run_background(
         config: AppConfig,
         mut command_rx: mpsc::Receiver<AgentCommand>,
-    current_task: Arc<tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>>,
+        current_task: Arc<tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>>,
     ) {
         while let Some(cmd) = command_rx.recv().await {
             match cmd {
@@ -66,9 +62,7 @@ impl AgentRunner {
                         .await;
                         match result {
                             Ok(response) => {
-                                let _ = message_tx
-                                    .send(AgentMessage::Completed { response })
-                                    .await;
+                                let _ = message_tx.send(AgentMessage::Completed { response }).await;
                             }
                             Err(e) => {
                                 let _ = message_tx
@@ -103,18 +97,10 @@ impl AgentRunner {
         message_tx: mpsc::Sender<AgentMessage>,
     ) -> Result<String, Box<dyn std::error::Error + Send>> {
         match mode {
-            ResearchMode::General => {
-                modes::general::run(config, prompt, message_tx).await
-            }
-            ResearchMode::Scientific => {
-                modes::scientific::run(config, prompt, message_tx).await
-            }
-            ResearchMode::Codebase => {
-                modes::codebase::run(config, prompt, message_tx).await
-            }
-            ResearchMode::Competitive => {
-                modes::competitive::run(config, prompt, message_tx).await
-            }
+            ResearchMode::General => modes::general::run(config, prompt, message_tx).await,
+            ResearchMode::Scientific => modes::scientific::run(config, prompt, message_tx).await,
+            ResearchMode::Codebase => modes::codebase::run(config, prompt, message_tx).await,
+            ResearchMode::Competitive => modes::competitive::run(config, prompt, message_tx).await,
             ResearchMode::Custom => {
                 modes::custom::run(config, prompt, system_prompt, message_tx).await
             }
@@ -134,8 +120,18 @@ pub async fn build_agent(
     tools: Option<Vec<Tool>>,
     mcp_servers: Option<Vec<McpServerType>>,
     stream: bool,
-) -> Result<(Agent, mpsc::Receiver<Notification>, Option<String>), Box<dyn std::error::Error + Send>> {
-    build_agent_inner(config, name, system_prompt, tools, mcp_servers, stream, None::<fn(&mut Agent, String) -> FlowFuture>).await
+) -> Result<(Agent, mpsc::Receiver<Notification>, Option<String>), Box<dyn std::error::Error + Send>>
+{
+    build_agent_inner(
+        config,
+        name,
+        system_prompt,
+        tools,
+        mcp_servers,
+        stream,
+        None::<fn(&mut Agent, String) -> FlowFuture>,
+    )
+    .await
 }
 
 pub async fn build_agent_with_flow<F>(
@@ -150,7 +146,16 @@ pub async fn build_agent_with_flow<F>(
 where
     F: for<'a> Fn(&'a mut Agent, String) -> FlowFuture<'a> + Send + Sync + 'static,
 {
-    build_agent_inner(config, name, system_prompt, tools, mcp_servers, stream, Some(custom_flow)).await
+    build_agent_inner(
+        config,
+        name,
+        system_prompt,
+        tools,
+        mcp_servers,
+        stream,
+        Some(custom_flow),
+    )
+    .await
 }
 
 async fn build_agent_inner<F>(
@@ -205,7 +210,9 @@ where
         Ok(result) => Ok((result.0, result.1, None)),
         Err(e) => {
             if mcp_servers.is_some() {
-                let warning = format!("Crawlberg web scraping unavailable: {e}. Proceeding with local tools only.");
+                let warning = format!(
+                    "Crawlberg web scraping unavailable: {e}. Proceeding with local tools only."
+                );
                 tracing::warn!("{warning}");
                 let mut fallback_builder = AgentBuilder::default()
                     .set_name(name)
@@ -226,7 +233,9 @@ where
                         fallback_builder = fallback_builder.add_tool(tool.clone());
                     }
                 }
-                let (agent, notification_rx) = fallback_builder.build_with_notification().await
+                let (agent, notification_rx) = fallback_builder
+                    .build_with_notification()
+                    .await
                     .map_err(|e2| Box::new(e2) as Box<dyn std::error::Error + Send>)?;
                 Ok((agent, notification_rx, Some(warning)))
             } else {

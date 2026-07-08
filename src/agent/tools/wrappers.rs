@@ -1,6 +1,6 @@
-use reagent_rs::tools::ToolBuilder;
 use reagent_rs::Tool;
 use reagent_rs::ToolExecutionError;
+use reagent_rs::tools::ToolBuilder;
 
 use super::arxiv_search;
 use super::file_reader;
@@ -34,14 +34,20 @@ pub fn grep_tool() -> Tool {
 pub fn file_reader_tool() -> Tool {
     ToolBuilder::new()
         .function_name("read_file")
-        .function_description("Read the contents of a file, optionally limiting the number of lines returned.")
+        .function_description(
+            "Read the contents of a file, optionally limiting the number of lines returned.",
+        )
         .add_required_property("path", "string", "The absolute path to the file to read")
-        .add_property("max_lines", "integer", "Optional maximum number of lines to return")
+        .add_property(
+            "max_lines",
+            "integer",
+            "Optional maximum number of lines to return",
+        )
         .executor_fn(|args: serde_json::Value| {
             Box::pin(async move {
-                let path = args["path"]
-                    .as_str()
-                    .ok_or_else(|| ToolExecutionError::ExecutionFailed("missing 'path' argument".into()))?;
+                let path = args["path"].as_str().ok_or_else(|| {
+                    ToolExecutionError::ExecutionFailed("missing 'path' argument".into())
+                })?;
                 let max_lines = args["max_lines"].as_u64().map(|n| n as usize);
                 file_reader(path, max_lines)
                     .map_err(|e| ToolExecutionError::ExecutionFailed(e.into()))
@@ -62,14 +68,20 @@ fn file_reader(path: &str, max_lines: Option<usize>) -> Result<String, String> {
 pub fn git_log_tool() -> Tool {
     ToolBuilder::new()
         .function_name("git_log")
-        .function_description("Show the git commit log for a repository, with graph and decorations.")
+        .function_description(
+            "Show the git commit log for a repository, with graph and decorations.",
+        )
         .add_required_property("path", "string", "The path to the git repository")
-        .add_property("max_count", "integer", "Maximum number of commits to show (default: 10)")
+        .add_property(
+            "max_count",
+            "integer",
+            "Maximum number of commits to show (default: 10)",
+        )
         .executor_fn(|args: serde_json::Value| {
             Box::pin(async move {
-                let path = args["path"]
-                    .as_str()
-                    .ok_or_else(|| ToolExecutionError::ExecutionFailed("missing 'path' argument".into()))?;
+                let path = args["path"].as_str().ok_or_else(|| {
+                    ToolExecutionError::ExecutionFailed("missing 'path' argument".into())
+                })?;
                 let max_count = args["max_count"].as_u64().unwrap_or(10) as u32;
                 git_querier::git_log(path, max_count)
                     .map_err(|e| ToolExecutionError::ExecutionFailed(e.into()))

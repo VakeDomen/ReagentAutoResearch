@@ -44,13 +44,31 @@ impl ResearchMode {
 
 #[derive(Debug, Clone)]
 pub enum AgentMessage {
-    OutputChunk { text: String },
-    StepStarted { step_number: usize, description: String },
-    StepCompleted { step_number: usize, result_summary: String },
-    ToolCalled { tool_name: String, args: serde_json::Value },
-    ToolResult { tool_name: String, result: String },
-    Completed { response: String },
-    Error { message: String },
+    OutputChunk {
+        text: String,
+    },
+    StepStarted {
+        step_number: usize,
+        description: String,
+    },
+    StepCompleted {
+        step_number: usize,
+        result_summary: String,
+    },
+    ToolCalled {
+        tool_name: String,
+        args: serde_json::Value,
+    },
+    ToolResult {
+        tool_name: String,
+        result: String,
+    },
+    Completed {
+        response: String,
+    },
+    Error {
+        message: String,
+    },
 }
 
 #[derive(Debug)]

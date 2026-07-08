@@ -17,8 +17,7 @@ pub async fn run(
         .await
         .ok();
 
-    let system_prompt =
-        "You are a research analyst expert. Perform thorough web research on the given topic. \
+    let system_prompt = "You are a research analyst expert. Perform thorough web research on the given topic. \
          If the Crawlberg web scraping tool is available, use it to gather information from the web. \
          Otherwise, use other available tools. When you have a complete answer, call the `final_answer` tool.";
 
@@ -37,7 +36,9 @@ pub async fn run(
 
     spawn_notification_forwarder(notification_rx, message_tx.clone());
 
-    let response = agent.invoke_flow(prompt).await
+    let response = agent
+        .invoke_flow(prompt)
+        .await
         .map_err(|e| Box::new(e) as Box<dyn std::error::Error + Send>)?;
     Ok(response.content.unwrap_or_default())
 }

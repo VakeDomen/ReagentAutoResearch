@@ -1,5 +1,5 @@
-use crate::config::AppConfig;
 use crate::agent::types::ResearchMode;
+use crate::config::AppConfig;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Screen {

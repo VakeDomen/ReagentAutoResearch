@@ -1,9 +1,9 @@
-use std::pin::Pin;
 use std::future::Future;
+use std::pin::Pin;
 
 use reagent_rs::{
-    tools::ToolBuilder, Agent, AgentError, InvocationBuilder, Message,
-    NotificationHandler, Tool, ToolExecutionError,
+    Agent, AgentError, InvocationBuilder, Message, NotificationHandler, Tool, ToolExecutionError,
+    tools::ToolBuilder,
 };
 
 pub fn final_answer_tool() -> Tool {
@@ -76,10 +76,7 @@ fn research_flow(
     Box::pin(research_flow_inner(agent, prompt))
 }
 
-async fn research_flow_inner(
-    agent: &mut Agent,
-    prompt: String,
-) -> Result<Message, AgentError> {
+async fn research_flow_inner(agent: &mut Agent, prompt: String) -> Result<Message, AgentError> {
     agent.history.push(Message::user(prompt));
 
     for iteration in 0.. {
@@ -99,49 +96,49 @@ async fn research_flow_inner(
 
         if !has_tool_calls {
             let content = response.message.content.clone().unwrap_or_default();
-            agent
-                .notify_done(true, Some(content.clone()))
-                .await;
+            agent.notify_done(true, Some(content.clone())).await;
             return Ok(response.message);
         }
 
         let tool_calls = response.message.tool_calls.as_ref().unwrap();
-        let final_answer_call = tool_calls.iter().find(|tc| tc.function.name == "final_answer");
+        let final_answer_call = tool_calls
+            .iter()
+            .find(|tc| tc.function.name == "final_answer");
 
         if let Some(call) = final_answer_call {
-            let result = agent.tools.as_ref().and_then(|tools| {
-                tools.iter().find(|t| t.function.name == "final_answer")
-            }).and_then(|tool| {
-                Some(tool.execute(call.function.arguments.clone()))
-            });
+            let result = agent
+                .tools
+                .as_ref()
+                .and_then(|tools| tools.iter().find(|t| t.function.name == "final_answer"))
+                .and_then(|tool| Some(tool.execute(call.function.arguments.clone())));
 
             match result {
-                Some(future) => {
-                    match future.await {
-                        Ok(answer) => {
-                            agent.notify_tool_request(call.clone()).await;
-                            agent.notify_tool_success(answer.clone()).await;
-                            agent.history.push(Message::user(format!(
+                Some(future) => match future.await {
+                    Ok(answer) => {
+                        agent.notify_tool_request(call.clone()).await;
+                        agent.notify_tool_success(answer.clone()).await;
+                        agent.history.push(Message::user(format!(
                                 "The final_answer tool was called. The research is complete. Final answer:\n\n{}",
                                 answer
                             )));
-                            let msg = Message::assistant(answer.clone());
-                            agent
-                                .notify_done(true, Some(answer))
-                                .await;
-                            return Ok(msg);
-                        }
-                        Err(e) => {
-                            agent.notify_tool_error(format!("final_answer failed: {e}")).await;
-                            agent.history.push(Message::tool(
-                                format!("final_answer execution failed: {e}"),
-                                "final_answer".to_string(),
-                            ));
-                        }
+                        let msg = Message::assistant(answer.clone());
+                        agent.notify_done(true, Some(answer)).await;
+                        return Ok(msg);
                     }
-                }
+                    Err(e) => {
+                        agent
+                            .notify_tool_error(format!("final_answer failed: {e}"))
+                            .await;
+                        agent.history.push(Message::tool(
+                            format!("final_answer execution failed: {e}"),
+                            "final_answer".to_string(),
+                        ));
+                    }
+                },
                 None => {
-                    agent.notify_tool_error("final_answer tool not found in agent's tools".into()).await;
+                    agent
+                        .notify_tool_error("final_answer tool not found in agent's tools".into())
+                        .await;
                     agent.history.push(Message::tool(
                         "Error: final_answer tool not registered".to_string(),
                         "final_answer".to_string(),
@@ -158,10 +155,8 @@ async fn research_flow_inner(
 
     let fallback = Message::assistant(
         "The research session reached the maximum number of iterations. \
-         Please review the partial results above."
+         Please review the partial results above.",
     );
-    agent
-        .notify_done(true, fallback.content.clone())
-        .await;
+    agent.notify_done(true, fallback.content.clone()).await;
     Ok(fallback)
 }

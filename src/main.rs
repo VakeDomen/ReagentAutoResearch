@@ -1,5 +1,5 @@
-mod config;
 mod agent;
+mod config;
 mod tui;
 
 use agent::types::{AgentCommand, ResearchMode};
@@ -8,9 +8,9 @@ use config::AppConfig;
 use crossterm::{
     event::{DisableMouseCapture, EnableMouseCapture},
     execute,
-    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
+    terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
-use ratatui::{backend::CrosstermBackend, Terminal};
+use ratatui::{Terminal, backend::CrosstermBackend};
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tui::app::{App, Screen};
@@ -32,10 +32,13 @@ async fn main() -> Result<()> {
     color_eyre::install()?;
 
     // Log to file instead of stdout to avoid corrupting the TUI
-    let log_dir = AppConfig::config_path().parent().unwrap_or(&std::path::PathBuf::from(".")).to_owned();
+    let log_dir = AppConfig::config_path()
+        .parent()
+        .unwrap_or(&std::path::PathBuf::from("."))
+        .to_owned();
     std::fs::create_dir_all(&log_dir).ok();
-    let log_file = std::fs::File::create(log_dir.join("research.log"))
-        .expect("Failed to create log file");
+    let log_file =
+        std::fs::File::create(log_dir.join("research.log")).expect("Failed to create log file");
     let log_writer = std::sync::Mutex::new(log_file);
 
     tracing_subscriber::fmt()
@@ -132,7 +135,7 @@ async fn run_app(
                     }
                 }
                 Screen::ResearchSession => {
-                    if let Some(rs) = research_session.as_ref() {
+                    if let Some(rs) = research_session.as_mut() {
                         f.render_widget(rs, size);
                     }
                 }
@@ -142,23 +145,42 @@ async fn run_app(
         // Handle events
         if let Some(event) = event_loop.next().await {
             match event {
-                Event::Key(key) => {
-                    match app.screen {
-                        Screen::SelectMode => handle_mode_select_key(
-                            key, app, mode_select, config_screen, research_session, agent_runner, agent_message_tx,
-                        ),
-                        Screen::ConfigScreen => {
-                            handle_config_key(key, app, config_screen.as_mut().unwrap());
+                Event::Key(key) => match app.screen {
+                    Screen::SelectMode => handle_mode_select_key(
+                        key,
+                        app,
+                        mode_select,
+                        config_screen,
+                        research_session,
+                        agent_runner,
+                        agent_message_tx,
+                    ),
+                    Screen::ConfigScreen => {
+                        handle_config_key(key, app, config_screen.as_mut().unwrap());
+                    }
+                    Screen::ResearchSession => {
+                        handle_research_key(
+                            key,
+                            app,
+                            research_session.as_mut().unwrap(),
+                            agent_runner.as_mut().unwrap(),
+                            agent_message_tx,
+                            config_screen,
+                        )
+                        .await;
+                    }
+                },
+                Event::MouseWheelUp => {
+                    if app.screen == Screen::ResearchSession {
+                        if let Some(rs) = research_session.as_mut() {
+                            rs.scroll_page_up();
                         }
-                        Screen::ResearchSession => {
-                            handle_research_key(
-                                key,
-                                app,
-                                research_session.as_mut().unwrap(),
-                                agent_runner.as_mut().unwrap(),
-                                agent_message_tx,
-                            )
-                            .await;
+                    }
+                }
+                Event::MouseWheelDown => {
+                    if app.screen == Screen::ResearchSession {
+                        if let Some(rs) = research_session.as_mut() {
+                            rs.scroll_page_down();
                         }
                     }
                 }
@@ -243,10 +265,13 @@ async fn handle_research_key(
     rs: &mut ResearchSessionScreen,
     runner: &mut agent::AgentRunner,
     agent_message_tx: &mut Option<mpsc::Sender<crate::agent::types::AgentMessage>>,
+    config_screen: &mut Option<ConfigScreen>,
 ) {
     match key {
         Key::Up => rs.scroll_up(),
         Key::Down => rs.scroll_down(),
+        Key::PageUp => rs.scroll_page_up(),
+        Key::PageDown => rs.scroll_page_down(),
         Key::Left => rs.cursor_left(),
         Key::Right => rs.cursor_right(),
         Key::Char(c) => rs.insert_char(c),
@@ -277,6 +302,7 @@ async fn handle_research_key(
         Key::F(1) => {
             app.previous_screen = Screen::ResearchSession;
             app.screen = Screen::ConfigScreen;
+            *config_screen = Some(ConfigScreen::new(app.config.clone()));
         }
         _ => {}
     }

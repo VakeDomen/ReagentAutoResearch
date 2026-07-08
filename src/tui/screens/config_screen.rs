@@ -1,3 +1,5 @@
+use crate::config::AppConfig;
+use crate::tui::widgets::input_field::InputField;
 use ratatui::{
     buffer::Buffer,
     layout::{Constraint, Direction, Layout, Rect},
@@ -5,8 +7,6 @@ use ratatui::{
     text::Line,
     widgets::{Block, Borders, Paragraph, Widget},
 };
-use crate::config::AppConfig;
-use crate::tui::widgets::input_field::InputField;
 
 pub struct ConfigScreen {
     pub config: AppConfig,
@@ -100,7 +100,7 @@ impl ConfigScreen {
         if self.editing {
             let field = &mut self.fields[self.selected_field];
             field.value.insert(field.cursor_position, c);
-            field.cursor_position += 1;
+            field.cursor_position += c.len_utf8();
         }
     }
 
@@ -108,8 +108,10 @@ impl ConfigScreen {
         if self.editing {
             let field = &mut self.fields[self.selected_field];
             if field.cursor_position > 0 {
-                field.value.remove(field.cursor_position - 1);
-                field.cursor_position -= 1;
+                if let Some(prev) = previous_char_boundary(&field.value, field.cursor_position) {
+                    field.value.drain(prev..field.cursor_position);
+                    field.cursor_position = prev;
+                }
             }
         }
     }
@@ -117,7 +119,8 @@ impl ConfigScreen {
     pub fn cursor_left(&mut self) {
         if self.editing {
             let field = &mut self.fields[self.selected_field];
-            field.cursor_position = field.cursor_position.saturating_sub(1);
+            field.cursor_position =
+                previous_char_boundary(&field.value, field.cursor_position).unwrap_or(0);
         }
     }
 
@@ -125,7 +128,7 @@ impl ConfigScreen {
         if self.editing {
             let field = &mut self.fields[self.selected_field];
             if field.cursor_position < field.value.len() {
-                field.cursor_position += 1;
+                field.cursor_position = next_char_boundary(&field.value, field.cursor_position);
             }
         }
     }
@@ -151,6 +154,18 @@ impl ConfigScreen {
     }
 }
 
+fn previous_char_boundary(text: &str, cursor: usize) -> Option<usize> {
+    text[..cursor].char_indices().last().map(|(idx, _)| idx)
+}
+
+fn next_char_boundary(text: &str, cursor: usize) -> usize {
+    text[cursor..]
+        .chars()
+        .next()
+        .map(|c| cursor + c.len_utf8())
+        .unwrap_or(cursor)
+}
+
 impl Widget for &ConfigScreen {
     fn render(self, area: Rect, buf: &mut Buffer) {
         let chunks = Layout::default()
@@ -163,8 +178,16 @@ impl Widget for &ConfigScreen {
             .split(area);
 
         let title = Paragraph::new(Line::from(" LLM Configuration "))
-            .style(Style::default().fg(Color::Yellow).bg(Color::Rgb(30, 30, 40)))
-            .block(Block::default().borders(Borders::ALL).border_style(Style::default().fg(Color::Yellow)));
+            .style(
+                Style::default()
+                    .fg(Color::Yellow)
+                    .bg(Color::Rgb(30, 30, 40)),
+            )
+            .block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .border_style(Style::default().fg(Color::Yellow)),
+            );
         title.render(chunks[0], buf);
 
         let field_area = chunks[1];
@@ -192,5 +215,24 @@ impl Widget for &ConfigScreen {
         .style(Style::default().fg(Color::DarkGray))
         .block(Block::default().borders(Borders::ALL));
         footer.render(chunks[2], buf);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn config_editor_cursor_handles_utf8() {
+        let mut screen = ConfigScreen::new(AppConfig::default());
+        screen.editing = true;
+
+        screen.insert_char('é');
+        screen.insert_char('x');
+        screen.cursor_left();
+        screen.delete_char();
+
+        assert_eq!(screen.fields[0].value, "openaix");
+        assert_eq!(screen.fields[0].cursor_position, "openai".len());
     }
 }

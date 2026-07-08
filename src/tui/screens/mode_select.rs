@@ -1,3 +1,5 @@
+use crate::agent::types::ResearchMode;
+use crate::tui::widgets::mode_list::ModeList;
 use ratatui::{
     buffer::Buffer,
     layout::{Constraint, Direction, Layout, Rect},
@@ -5,8 +7,6 @@ use ratatui::{
     text::Line,
     widgets::{Block, Borders, Paragraph, Widget},
 };
-use crate::agent::types::ResearchMode;
-use crate::tui::widgets::mode_list::ModeList;
 
 pub struct ModeSelectScreen {
     pub selected_index: usize,
@@ -50,12 +50,12 @@ impl Widget for &mut ModeSelectScreen {
             .split(area);
 
         let title = Paragraph::new(Line::from(" Reagent Auto Research "))
-            .style(
-                Style::default()
-                    .fg(Color::Cyan)
-                    .bg(Color::Rgb(30, 30, 40)),
-            )
-            .block(Block::default().borders(Borders::ALL).border_style(Style::default().fg(Color::Cyan)));
+            .style(Style::default().fg(Color::Cyan).bg(Color::Rgb(30, 30, 40)))
+            .block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .border_style(Style::default().fg(Color::Cyan)),
+            );
         title.render(chunks[0], buf);
 
         let items: Vec<(&str, &str)> = self

@@ -86,6 +86,7 @@ When the user requests a durable behavior change, record it here or in the relev
 - `src/agent/` — background agent runner and research mode implementations
 - `src/agent/tools/` — local tool implementations (arXiv, grep, file reader, git)
 - `src/skills/` — reagent-rs skill collections (summarizer, etc.)
+- `scripts/` — repo-owned helper executables used by runtime integrations
 
 ---
 
@@ -141,6 +142,8 @@ reagent-auto-research/
 ├── .gitignore
 ├── config.example.toml
 ├── AGENTS.md
+├── scripts/
+│   └── crawlberg_mcp_stdio           # Runs Crawlberg MCP while keeping stderr out of the TUI
 └── src/
     ├── main.rs                        # Entry: init tracing, load config, run TUI
     ├── config.rs                      # AppConfig, LlmConfig, ProviderConfig serde types

@@ -51,9 +51,7 @@ pub fn render_markdown(text: &str) -> Vec<Line<'static>> {
             let content = trimmed[1..trimmed.len() - 1].to_string();
             lines.push(Line::from(Span::styled(
                 content,
-                Style::default()
-                    .fg(Color::Green)
-                    .bg(Color::Rgb(30, 30, 30)),
+                Style::default().fg(Color::Green).bg(Color::Rgb(30, 30, 30)),
             )));
         } else {
             let trimmed_spans = parse_inline_markdown(trimmed);
@@ -97,9 +95,7 @@ fn parse_inline_markdown(text: &str) -> Vec<Span<'static>> {
                 let code_text = after[..end].to_string();
                 spans.push(Span::styled(
                     code_text,
-                    Style::default()
-                        .fg(Color::Green)
-                        .bg(Color::Rgb(30, 30, 30)),
+                    Style::default().fg(Color::Green).bg(Color::Rgb(30, 30, 30)),
                 ));
                 remaining = &after[end + 1..];
             } else {

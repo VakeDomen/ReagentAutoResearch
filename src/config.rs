@@ -39,7 +39,9 @@ impl AppConfig {
     pub fn load() -> Self {
         let path = Self::config_path();
         if let Ok(content) = std::fs::read_to_string(&path) {
-            toml::from_str(&content).unwrap_or_default()
+            let mut config: AppConfig = toml::from_str(&content).unwrap_or_default();
+            config.normalize();
+            config
         } else {
             let config = AppConfig::default();
             let _ = config.save();
@@ -57,6 +59,13 @@ impl AppConfig {
             toml::to_string_pretty(self).map_err(|e| format!("Failed to serialize config: {e}"))?;
         std::fs::write(&path, content).map_err(|e| format!("Failed to write config file: {e}"))?;
         Ok(())
+    }
+
+    fn normalize(&mut self) {
+        if self.crawlberg.command == legacy_crawlberg_command() {
+            self.crawlberg.command = default_crawlberg_command();
+            let _ = self.save();
+        }
     }
 }
 
@@ -105,6 +114,10 @@ fn default_crawlberg_enabled() -> bool {
     true
 }
 fn default_crawlberg_command() -> String {
+    format!("{}/scripts/crawlberg_mcp_stdio", env!("CARGO_MANIFEST_DIR"))
+}
+
+fn legacy_crawlberg_command() -> String {
     "docker run --rm ghcr.io/xberg-io/crawlberg:1.0.3 mcp".to_string()
 }
 

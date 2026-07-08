@@ -17,8 +17,7 @@ pub async fn run(
         .await
         .ok();
 
-    let system_prompt =
-        "You are a competitive intelligence analyst. Compare companies/products across multiple dimensions. \
+    let system_prompt = "You are a competitive intelligence analyst. Compare companies/products across multiple dimensions. \
          If web scraping is available, use it to gather data. When you have the complete comparison, call the \
          `final_answer` tool.";
 
@@ -37,7 +36,9 @@ pub async fn run(
 
     spawn_notification_forwarder(notification_rx, message_tx.clone());
 
-    let response = agent.invoke_flow(prompt).await
+    let response = agent
+        .invoke_flow(prompt)
+        .await
         .map_err(|e| Box::new(e) as Box<dyn std::error::Error + Send>)?;
     Ok(response.content.unwrap_or_default())
 }
